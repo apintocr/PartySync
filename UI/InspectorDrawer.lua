@@ -348,7 +348,7 @@ function InspectorDrawer:RenderMapTab(f, sess, ui)
 
     local wp, rec
     if focusKey == "all" then
-        wp, rec = ns.SessionService:GetLeaderWaypoint()
+        wp = ns.SessionService:GetLeaderWaypoint()
         f.mcTitle:SetText(L.MAP_TARGET_LEADER)
     else
         wp, rec = ns.SessionService:GetMemberWaypoint(focusKey)

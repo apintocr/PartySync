@@ -142,7 +142,7 @@ function Bridge:Attach(ctx)
         if not self.subscribed[qEvent] then
             self.subscribed[qEvent] = true
             local topic = psTopic
-            pcall(Q.RegisterCallback, Q, qEvent, self.OWNER_KEY, function(...)
+            pcall(Q.RegisterCallback, Q, qEvent, self.OWNER_KEY, function()
                 bus:EmitCoalesced(topic, { provider = "queston", event = qEvent })
             end)
         end

@@ -527,8 +527,8 @@ function HubView:EnsureFrame()
         end,
     })
 
-    if UISpecialFrames then
-        UISpecialFrames[#UISpecialFrames + 1] = "PartySyncHubFrame"
+    if type(UISpecialFrames) == "table" then
+        table.insert(UISpecialFrames, "PartySyncHubFrame")
     end
     f:HookScript("OnHide", function()
         ns.Store:Patch("ui", { hubOpen = false })
