@@ -59,6 +59,18 @@ function AmbientDockPlugin:EnsureFrame()
     local openBtn = CreateFrame("Button", nil, f)
     openBtn:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
     openBtn:SetPoint("BOTTOMRIGHT", syncBtn, "BOTTOMLEFT", -2, 0)
+    openBtn:RegisterForDrag("LeftButton")
+    openBtn:SetScript("OnDragStart", function()
+        if not ns.Platform.Combat:InLockdown() then f:StartMoving() end
+    end)
+    openBtn:SetScript("OnDragStop", function()
+        f:StopMovingOrSizing()
+        local _, _, _, x, y = f:GetPoint(1)
+        if ns.db then
+            ns.db.dockX = ns.Schema.SafeDimension(x or -220, -220, -2000, 2000)
+            ns.db.dockY = ns.Schema.SafeDimension(y or -120, -120, -2000, 2000)
+        end
+    end)
     openBtn:SetScript("OnClick", function()
         if ns.HubView then ns.HubView:Toggle() end
     end)

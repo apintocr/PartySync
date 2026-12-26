@@ -65,19 +65,38 @@ function Store:GetState()
     return self.state
 end
 
+function Store:Notify(slice)
+    if type(slice) ~= "string" then
+        return
+    end
+    if ns.EventBus then
+        ns.EventBus:EmitCoalesced("STORE:" .. slice, self.state[slice])
+    end
+end
+
 function Store:Set(slice, value, quiet)
     if type(slice) ~= "string" then
         return
     end
-    self.state[slice] = value
+    -- Store a shallow copy of prefs so external mutations (e.g. Blizzard Settings
+    -- writing straight into PartySyncDB) cannot defeat Patch change detection.
+    if slice == "prefs" and type(value) == "table" then
+        local copy = {}
+        for k, v in pairs(value) do
+            copy[k] = v
+        end
+        self.state[slice] = copy
+    else
+        self.state[slice] = value
+    end
     if not quiet and ns.EventBus then
-        ns.EventBus:EmitCoalesced("STORE:" .. slice, value)
+        ns.EventBus:EmitCoalesced("STORE:" .. slice, self.state[slice])
     end
 end
 
-function Store:Patch(slice, patch, quiet)
+function Store:Patch(slice, patch, quiet, force)
     if type(slice) ~= "string" or type(patch) ~= "table" then
-        return
+        return false
     end
     local current = self.state[slice]
     if type(current) ~= "table" then
@@ -91,7 +110,7 @@ function Store:Patch(slice, patch, quiet)
             changed = true
         end
     end
-    if changed and not quiet and ns.EventBus then
+    if (changed or force) and not quiet and ns.EventBus then
         ns.EventBus:EmitCoalesced("STORE:" .. slice, current)
     end
     return changed

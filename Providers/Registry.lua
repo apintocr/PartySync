@@ -136,7 +136,11 @@ function ProviderRegistry:GetSummary()
 end
 
 function ProviderRegistry:OnInit()
-    -- Providers register themselves before Kernel:Boot()
+    -- Read-only capability scan so Header displays accurate caps even while solo/dormant.
+    -- Does NOT attach any provider event callbacks until OnWake().
+    if ns.Store then
+        ns.Store:Patch("localState", { providers = self:GetSummary() })
+    end
 end
 
 function ProviderRegistry:OnWake()

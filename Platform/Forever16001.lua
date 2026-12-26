@@ -145,12 +145,55 @@ function Platform.Group:IsInParty()
     return self:IsInGroup() or self:IsInRaid()
 end
 
+local function UnitIsLeaderUnit(unit)
+    if type(UnitIsGroupLeader) ~= "function" then
+        return false
+    end
+    if UnitIsGroupLeader(unit) == true then
+        return true
+    end
+    if type(IsInGroup) == "function" then
+        if LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then
+            if UnitIsGroupLeader(unit, LE_PARTY_CATEGORY_INSTANCE) == true then
+                return true
+            end
+        end
+        if LE_PARTY_CATEGORY_HOME and IsInGroup(LE_PARTY_CATEGORY_HOME) then
+            if UnitIsGroupLeader(unit, LE_PARTY_CATEGORY_HOME) == true then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 function Platform.Group:IsLeader()
     if not self:IsInParty() then
         return false
     end
-    if type(UnitIsGroupLeader) == "function" then
-        return UnitIsGroupLeader("player") == true
+    return UnitIsLeaderUnit("player")
+end
+
+function Platform.Group:IsSenderLeader(sender, allowSelf)
+    if type(sender) ~= "string" or sender == "" then
+        return false
+    end
+    if self:IsSelf(sender) then
+        return allowSelf == true
+    end
+    local shortSender = self:ShortName(sender)
+    if not shortSender then
+        return false
+    end
+    shortSender = shortSender:lower()
+    for i = 1, 4 do
+        local unit = "party" .. i
+        if type(UnitExists) == "function" and UnitExists(unit) and UnitIsLeaderUnit(unit) then
+            local unitShort = self:ShortName(self:FullUnitName(unit))
+            if unitShort and unitShort:lower() == shortSender then
+                return true
+            end
+        end
     end
     return false
 end
@@ -268,10 +311,7 @@ function Platform.Group:GetPartyUnits()
             local full = self:FullUnitName(unit)
             local short = self:ShortName(full) or unit
             local classToken, className = self:GetUnitClass(unit)
-            local isLead = false
-            if type(UnitIsGroupLeader) == "function" then
-                isLead = UnitIsGroupLeader(unit) == true
-            end
+            local isLead = UnitIsLeaderUnit(unit)
             out[#out + 1] = {
                 unit = unit,
                 name = short,

@@ -269,6 +269,28 @@ do
     AssertEq(chains[2].mode, "everyone", "Everyone-missing chain ranked second")
 end
 
+-- Suite 7: Regression tests (v1.0.1) — Store prefs isolation & ProviderRegistry OnInit scan
+do
+    local rawDB = { enabled = true, showMinimapButton = true }
+    local fired = 0
+    local deferQueue = {}
+    ns.EventBus:SetDefer(function(fn) deferQueue[#deferQueue + 1] = fn end)
+    ns.Store:Set("prefs", rawDB, true)
+    ns.Store:Subscribe("prefs", "reg_test", function() fired = fired + 1 end)
+    -- Simulate Blizzard Settings mutating rawDB directly before calling Patch
+    rawDB.showMinimapButton = false
+    ns.Store:Patch("prefs", { showMinimapButton = false })
+    while #deferQueue > 0 do table.remove(deferQueue, 1)() end
+    AssertEq(fired, 1, "Store shallow copy ensures external DB mutation still notifies subscribers")
+    ns.EventBus:UnsubscribeOwner("reg_test")
+
+    -- ProviderRegistry OnInit populates capability summary even while dormant
+    ns.Kernel.active = false
+    ns.ProviderRegistry:OnInit()
+    local prov = ns.Store:Get("localState").providers
+    Assert(type(prov) == "table" and prov.capCount >= 1, "ProviderRegistry OnInit populates cap summary while dormant")
+end
+
 print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
 if failed > 0 then
     os.exit(1)

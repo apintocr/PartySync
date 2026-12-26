@@ -94,13 +94,25 @@ end
 function SyncService:PushAll(loopback)
     local prefs = Prefs()
     local parts = {}
+    local sentPlan = false
     if prefs.syncPlan ~= false then
         local okP, name = self:PushPlan(loopback, true)
-        if okP then parts[#parts + 1] = "Plan (" .. tostring(name) .. ")" end
+        if okP then
+            sentPlan = true
+            parts[#parts + 1] = "Plan (" .. tostring(name) .. ")"
+        end
     end
     if prefs.syncWaypoint ~= false then
-        local okW = self:PushWaypoint(loopback, true)
-        if okW then parts[#parts + 1] = "Waypoint" end
+        if sentPlan and ns.Platform and ns.Platform.Time then
+            -- Stagger waypoint slightly after plan so receiver's planner doesn't overwrite it
+            ns.Platform.Time:After(0.45, function()
+                SyncService:PushWaypoint(loopback, true)
+            end)
+            parts[#parts + 1] = "Waypoint"
+        else
+            local okW = self:PushWaypoint(loopback, true)
+            if okW then parts[#parts + 1] = "Waypoint" end
+        end
     end
     if #parts == 0 then
         if not loopback then ns.Logger:Warn(ns.L.CHAT_NO_PLAN) end
@@ -145,9 +157,15 @@ function SyncService:RunLoopbackTest()
     ns.Logger:Info(ns.L.CHAT_LOOPBACK_START, false)
     ns.Kernel:SetTestHold(true)
     local ok, summary = self:PushAll(true)
-    ns.Platform.Time:After(1.5, function()
-        ns.Kernel:SetTestHold(false)
-    end)
+    if ns.Scheduler then
+        ns.Scheduler:Debounce("loopback_release", 4.0, function()
+            ns.Kernel:SetTestHold(false)
+        end)
+    else
+        ns.Platform.Time:After(4.0, function()
+            ns.Kernel:SetTestHold(false)
+        end)
+    end
     if ok then
         ns.Logger:Info(string.format(ns.L.CHAT_LOOPBACK_DONE, tostring(summary)), false)
     end
@@ -157,6 +175,11 @@ end
 function SyncService:HandleIncomingPlan(sender, data, meta)
     local isLoop = meta and meta.isLoopback
     if not isLoop and ns.Platform.Group:IsSelf(sender) then
+        return
+    end
+    if not isLoop and type(ns.Platform.Group.IsSenderLeader) == "function"
+        and not ns.Platform.Group:IsSenderLeader(sender, false) then
+        ns.Logger:Debug("AUTH", "Ignored SYNC_PLAN from non-leader: " .. tostring(sender))
         return
     end
     if not isLoop and Prefs().syncPlan == false then
@@ -203,6 +226,11 @@ end
 function SyncService:HandleIncomingWaypoint(sender, data, meta)
     local isLoop = meta and meta.isLoopback
     if not isLoop and ns.Platform.Group:IsSelf(sender) then
+        return
+    end
+    if not isLoop and type(ns.Platform.Group.IsSenderLeader) == "function"
+        and not ns.Platform.Group:IsSenderLeader(sender, false) then
+        ns.Logger:Debug("AUTH", "Ignored SYNC_WP from non-leader: " .. tostring(sender))
         return
     end
     if not isLoop and Prefs().syncWaypoint == false then

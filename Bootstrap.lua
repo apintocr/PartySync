@@ -23,8 +23,12 @@ bootFrame:SetScript("OnEvent", function(selfFrame, event, arg1)
     end
 end)
 
-function _G.PartySync_OnAddonCompartmentClick(_, buttonName)
-    if buttonName == "RightButton" then
+function _G.PartySync_OnAddonCompartmentClick(_, buttonNameOrData)
+    local btn = buttonNameOrData
+    if type(buttonNameOrData) == "table" then
+        btn = buttonNameOrData.buttonName
+    end
+    if btn == "RightButton" then
         if ns.MinimapButton then
             ns.MinimapButton:OpenMenu(UIParent)
         end

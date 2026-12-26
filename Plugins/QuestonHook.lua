@@ -54,6 +54,31 @@ function QuestonHookPlugin:EnsureButton(host)
     return self.button
 end
 
+local function FindRightmostTabEdge(bandContent, selfBtn)
+    local maxRight = 0
+    if not bandContent or type(bandContent.GetChildren) ~= "function" then
+        return maxRight
+    end
+    local bandLeft = type(bandContent.GetLeft) == "function" and tonumber(bandContent:GetLeft()) or nil
+    if not bandLeft then
+        return maxRight
+    end
+    for _, child in ipairs({ bandContent:GetChildren() }) do
+        if child ~= selfBtn and type(child.IsShown) == "function" and child:IsShown() then
+            local cLeft = type(child.GetLeft) == "function" and tonumber(child:GetLeft()) or nil
+            local cRight = type(child.GetRight) == "function" and tonumber(child:GetRight()) or nil
+            if cLeft and cRight then
+                local relLeft = cLeft - bandLeft
+                local relRight = cRight - bandLeft
+                if relLeft >= -4 and relLeft < 260 and relRight > maxRight then
+                    maxRight = relRight
+                end
+            end
+        end
+    end
+    return maxRight
+end
+
 function QuestonHookPlugin:Refresh()
     local prefs = ns.Store:Get("prefs") or {}
     local soloHidden = prefs.hideUIWhenSolo == true and not ns.Platform.Group:IsInParty()
@@ -80,9 +105,16 @@ function QuestonHookPlugin:Refresh()
     else
         btn:SetLabelText(ns.L.QHOOK_SOLO, "muted")
     end
+    local btnWidth = btn:GetWidth() or 96
     btn:ClearAllPoints()
     if useBand then
-        btn:SetPoint("TOPRIGHT", host, "TOPRIGHT", -185, -3)
+        local tabEdge = FindRightmostTabEdge(host, btn)
+        local x = math.max(150, math.ceil(tabEdge + 16))
+        local hostWidth = type(host.GetWidth) == "function" and tonumber(host:GetWidth()) or 600
+        if x + btnWidth > hostWidth - 180 then
+            x = math.max(150, hostWidth - 180 - btnWidth)
+        end
+        btn:SetPoint("TOPLEFT", host, "TOPLEFT", x, -3)
     else
         btn:SetPoint("TOPRIGHT", host, "TOPRIGHT", -8, -1)
     end

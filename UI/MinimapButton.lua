@@ -8,12 +8,12 @@ local MinimapButton = {
 ns.MinimapButton = MinimapButton
 
 local T = ns.Tokens
-local RADIUS = 80
-
 local function ApplyAngle(btn, angleDeg)
     local rad = math.rad(angleDeg or 205)
+    local rx = ((Minimap:GetWidth() or 140) / 2) + 4
+    local ry = ((Minimap:GetHeight() or 140) / 2) + 4
     btn:ClearAllPoints()
-    btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(rad) * RADIUS, math.sin(rad) * RADIUS)
+    btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(rad) * rx, math.sin(rad) * ry)
 end
 
 function MinimapButton:OpenMenu(owner)
@@ -58,6 +58,17 @@ function MinimapButton:UpdateVisibility()
     else
         self.button:Hide()
     end
+    if self.button.statusDot then
+        if ns.Scheduler and ns.Scheduler:HasQueuedCombat() then
+            T:Tint(self.button.statusDot, "amber", 1)
+            self.button.statusDot:Show()
+        elseif ns.Platform.Group:IsInParty() then
+            T:Tint(self.button.statusDot, "emerald", 1)
+            self.button.statusDot:Show()
+        else
+            self.button.statusDot:Hide()
+        end
+    end
 end
 
 function MinimapButton:OnInit()
@@ -76,34 +87,51 @@ function MinimapButton:OnInit()
     icon:SetSize(20, 20)
     icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
     icon:SetTexture(T.MEDIA.icon)
+    if type(btn.CreateMaskTexture) == "function" then
+        local mask = btn:CreateMaskTexture()
+        mask:SetAllPoints(icon)
+        mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        icon:AddMaskTexture(mask)
+    end
 
     local border = btn:CreateTexture(nil, "OVERLAY")
     border:SetSize(53, 53)
     border:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
 
+    local dot = btn:CreateTexture(nil, "OVERLAY")
+    dot:SetSize(9, 9)
+    dot:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -3, 3)
+    dot:SetTexture(T.MEDIA.beadDot)
+    btn.statusDot = dot
+
     local prefs = ns.Store:Get("prefs") or {}
     ApplyAngle(btn, prefs.minimapAngle or 205)
 
-    local dragging = false
-    btn:SetScript("OnDragStart", function()
-        dragging = true
+    -- Attach OnUpdate ONLY while actively dragging (zero idle per-frame cost).
+    btn:SetScript("OnDragStart", function(selfBtn)
+        selfBtn:SetScript("OnUpdate", function(dragBtn)
+            if type(GetCursorPosition) ~= "function" then
+                return
+            end
+            local mx, my = Minimap:GetCenter()
+            local cx, cy = GetCursorPosition()
+            local scale = Minimap:GetEffectiveScale() or 1
+            if not mx or not my or not cx or not cy then
+                return
+            end
+            local angle = math.deg(math.atan2((cy / scale) - my, (cx / scale) - mx)) % 360
+            if ns.db then
+                ns.db.minimapAngle = angle
+            end
+            ApplyAngle(dragBtn, angle)
+        end)
     end)
-    btn:SetScript("OnDragStop", function()
-        dragging = false
+    btn:SetScript("OnDragStop", function(selfBtn)
+        selfBtn:SetScript("OnUpdate", nil)
     end)
-    btn:SetScript("OnUpdate", function(selfBtn)
-        if not dragging or type(GetCursorPosition) ~= "function" then
-            return
-        end
-        local mx, my = Minimap:GetCenter()
-        local cx, cy = GetCursorPosition()
-        local scale = Minimap:GetEffectiveScale() or 1
-        local angle = math.deg(math.atan2((cy / scale) - my, (cx / scale) - mx)) % 360
-        if ns.db then
-            ns.db.minimapAngle = angle
-        end
-        ApplyAngle(selfBtn, angle)
+    btn:SetScript("OnHide", function(selfBtn)
+        selfBtn:SetScript("OnUpdate", nil)
     end)
 
     btn:SetScript("OnClick", function(selfBtn, mouseButton)

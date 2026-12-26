@@ -33,6 +33,9 @@ function Kit:CreatePool(createFn, resetFn)
             obj = createFn(parent, idx)
             self.items[idx] = obj
         end
+        if obj.ClearAllPoints then
+            obj:ClearAllPoints()
+        end
         if resetFn then
             resetFn(obj)
         end
@@ -294,11 +297,50 @@ function Kit:CreateScrollViewport(parent, opts)
     scroll.content = content
     scroll.horizontal = horizontal
 
+    local scrollBarTrack, scrollBarThumb
+    if horizontal and opts.showScrollBar then
+        scrollBarTrack = CreateFrame("Frame", nil, scroll)
+        scrollBarTrack:SetHeight(5)
+        scrollBarTrack:SetPoint("BOTTOMLEFT", scroll, "BOTTOMLEFT", 2, 1)
+        scrollBarTrack:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", -2, 1)
+        local trBg = scrollBarTrack:CreateTexture(nil, "BACKGROUND")
+        trBg:SetAllPoints(scrollBarTrack)
+        T:Fill(trBg, "black")
+        scrollBarThumb = scrollBarTrack:CreateTexture(nil, "ARTWORK")
+        scrollBarThumb:SetHeight(5)
+        scrollBarThumb:SetPoint("LEFT", scrollBarTrack, "LEFT", 0, 0)
+        T:Fill(scrollBarThumb, "brass")
+        scrollBarTrack:Hide()
+    end
+
+    local function UpdateScrollBar()
+        if not scrollBarTrack or not scrollBarThumb then
+            return
+        end
+        local viewW = scroll:GetWidth() or 0
+        local contW = content:GetWidth() or 0
+        local maxS = contW - viewW
+        if maxS <= 2 or viewW <= 8 then
+            scrollBarTrack:Hide()
+            return
+        end
+        scrollBarTrack:Show()
+        local trackW = math.max(20, (scrollBarTrack:GetWidth() or (viewW - 4)))
+        local ratio = math.max(0.12, math.min(1, viewW / contW))
+        local thumbW = math.max(20, math.floor(trackW * ratio))
+        local cur = math.max(0, math.min(maxS, scroll:GetHorizontalScroll() or 0))
+        local offset = math.floor((cur / maxS) * (trackW - thumbW))
+        scrollBarThumb:SetWidth(thumbW)
+        scrollBarThumb:ClearAllPoints()
+        scrollBarThumb:SetPoint("LEFT", scrollBarTrack, "LEFT", offset, 0)
+    end
+
     local function ClampScroll()
         if horizontal then
             local maxS = math.max(0, (content:GetWidth() or 0) - (scroll:GetWidth() or 0))
             local cur = math.max(0, math.min(maxS, scroll:GetHorizontalScroll() or 0))
             scroll:SetHorizontalScroll(cur)
+            UpdateScrollBar()
         else
             local maxS = math.max(0, (content:GetHeight() or 0) - (scroll:GetHeight() or 0))
             local cur = math.max(0, math.min(maxS, scroll:GetVerticalScroll() or 0))
@@ -311,11 +353,16 @@ function Kit:CreateScrollViewport(parent, opts)
             local maxS = math.max(0, (content:GetWidth() or 0) - (self:GetWidth() or 0))
             local nextPos = math.max(0, math.min(maxS, (self:GetHorizontalScroll() or 0) + delta))
             self:SetHorizontalScroll(nextPos)
+            UpdateScrollBar()
         else
             local maxS = math.max(0, (content:GetHeight() or 0) - (self:GetHeight() or 0))
             local nextPos = math.max(0, math.min(maxS, (self:GetVerticalScroll() or 0) + delta))
             self:SetVerticalScroll(nextPos)
         end
+    end
+
+    function scroll:RefreshScrollBar()
+        ClampScroll()
     end
 
     function scroll:SyncContentWidth()
@@ -340,18 +387,26 @@ function Kit:CreateScrollViewport(parent, opts)
         scroll:EnableMouse(true)
         local dragging = false
         local startX, startScroll = 0, 0
-        scroll:SetScript("OnMouseDown", function(selfScroll, button)
-            if button == "LeftButton" and type(GetCursorPosition) == "function" then
+        function scroll:StartDrag()
+            if type(GetCursorPosition) == "function" then
                 dragging = true
                 startX = GetCursorPosition()
-                startScroll = selfScroll:GetHorizontalScroll() or 0
+                startScroll = self:GetHorizontalScroll() or 0
+            end
+        end
+        function scroll:StopDrag()
+            dragging = false
+        end
+        scroll:SetScript("OnMouseDown", function(selfScroll, button)
+            if button == "LeftButton" then
+                selfScroll:StartDrag()
             end
         end)
-        scroll:SetScript("OnMouseUp", function()
-            dragging = false
+        scroll:SetScript("OnMouseUp", function(selfScroll)
+            selfScroll:StopDrag()
         end)
-        scroll:SetScript("OnHide", function()
-            dragging = false
+        scroll:SetScript("OnHide", function(selfScroll)
+            selfScroll:StopDrag()
         end)
         scroll:SetScript("OnUpdate", function(selfScroll)
             if not dragging then
@@ -368,6 +423,7 @@ function Kit:CreateScrollViewport(parent, opts)
                 local maxS = math.max(0, (content:GetWidth() or 0) - (selfScroll:GetWidth() or 0))
                 local nextPos = math.max(0, math.min(maxS, startScroll - dx))
                 selfScroll:SetHorizontalScroll(nextPos)
+                UpdateScrollBar()
             end
         end)
     end
@@ -425,17 +481,15 @@ function Kit:BindNavigationKeys(frame, handlers)
     if not frame or type(handlers) ~= "table" then
         return
     end
-    frame:EnableKeyboard(true)
+    -- Do NOT call EnableKeyboard(true): UISpecialFrames handles Escape natively without
+    -- combat taint or blocking WASD movement keys in combat.
     if type(frame.EnableGamePadButton) == "function" then
         frame:EnableGamePadButton(true)
     end
-    if type(frame.SetPropagateKeyboardInput) == "function" then
-        frame:SetPropagateKeyboardInput(true)
-    end
 
-    local function HandleKey(selfFrame, key)
+    local function HandlePad(selfFrame, key)
         local consumed = false
-        if key == "ESCAPE" or key == "PAD2" then
+        if key == "PAD2" then
             if type(handlers.onBack) == "function" then
                 consumed = handlers.onBack() == true
             end
@@ -456,11 +510,11 @@ function Kit:BindNavigationKeys(frame, handlers)
                 consumed = handlers.onConfirm() == true
             end
         end
-        if type(selfFrame.SetPropagateKeyboardInput) == "function" then
-            selfFrame:SetPropagateKeyboardInput(not consumed)
+        if type(selfFrame.SetPropagateKeyboardInput) == "function"
+            and not (ns.Platform and ns.Platform.Combat and ns.Platform.Combat:InLockdown()) then
+            pcall(selfFrame.SetPropagateKeyboardInput, selfFrame, not consumed)
         end
     end
 
-    frame:SetScript("OnKeyDown", HandleKey)
-    frame:SetScript("OnGamePadButtonDown", HandleKey)
+    frame:SetScript("OnGamePadButtonDown", HandlePad)
 end

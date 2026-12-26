@@ -301,6 +301,21 @@ function QuestDiffService:OnWake()
         end)
     end)
 
+    -- Native QUEST_LOG_UPDATE listener so quest diffs also update without QuestonForever
+    if not self.eventFrame and type(CreateFrame) == "function" then
+        local f = CreateFrame("Frame")
+        self.eventFrame = f
+        f:SetScript("OnEvent", function()
+            ns.Scheduler:Debounce("qdiff_broadcast", 1.0, function()
+                QuestDiffService:BroadcastMyLog()
+                QuestDiffService:ComputeDiff()
+            end)
+        end)
+    end
+    if self.eventFrame then
+        self.eventFrame:RegisterEvent("QUEST_LOG_UPDATE")
+    end
+
     self:ComputeDiff()
     ns.Scheduler:Debounce("qdiff_wake", 1.0, function()
         QuestDiffService:RequestPartyLogs(true)
@@ -308,6 +323,9 @@ function QuestDiffService:OnWake()
 end
 
 function QuestDiffService:OnSleep()
+    if self.eventFrame then
+        self.eventFrame:UnregisterEvent("QUEST_LOG_UPDATE")
+    end
     ns.Router:UnregisterOwner(self)
     ns.EventBus:UnsubscribeOwner(self)
     ns.Scheduler:Cancel("qdiff_broadcast")

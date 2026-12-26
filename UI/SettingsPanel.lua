@@ -25,7 +25,7 @@ local function AddBool(cat, key, label, tooltip, onChanged)
     if type(setting.SetValueChangedCallback) == "function" then
         setting:SetValueChangedCallback(function(_, value)
             if ns.Store then
-                ns.Store:Patch("prefs", { [key] = value })
+                ns.Store:Patch("prefs", { [key] = value }, false, true)
             end
             if type(onChanged) == "function" then
                 onChanged(value)

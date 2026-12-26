@@ -2,16 +2,16 @@
     <Binding name="PARTYSYNC_HUB" header="PARTYSYNC">
         PartySync_RunBinding("hub")
     </Binding>
-    <Binding name="PARTYSYNC_SYNC" header="PARTYSYNC">
+    <Binding name="PARTYSYNC_SYNC">
         PartySync_RunBinding("sync")
     </Binding>
-    <Binding name="PARTYSYNC_MENU" header="PARTYSYNC">
+    <Binding name="PARTYSYNC_MENU">
         PartySync_RunBinding("menu")
     </Binding>
-    <Binding name="PARTYSYNC_SHARE_PLAN" header="PARTYSYNC">
+    <Binding name="PARTYSYNC_SHARE_PLAN">
         PartySync_RunBinding("plan")
     </Binding>
-    <Binding name="PARTYSYNC_SHARE_WAYPOINT" header="PARTYSYNC">
+    <Binding name="PARTYSYNC_SHARE_WAYPOINT">
         PartySync_RunBinding("waypoint")
     </Binding>
 </Bindings>

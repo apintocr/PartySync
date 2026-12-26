@@ -54,6 +54,23 @@ function SlashCommands:Handle(raw)
         if ns.SyncService then ns.SyncService:RunLoopbackTest() end
     elseif cmd == "status" then
         PrintStatus()
+    elseif cmd == "diag" then
+        PrintStatus()
+        local sess = ns.Store:Get("session") or {}
+        ns.Platform.Chat:Print(string.format("Members: %d | Leader: %s | Channel: %s",
+            #(sess.memberOrder or {}), tostring(sess.leaderKey or "?"), tostring(sess.channel or "none")))
+        for _, key in ipairs(sess.memberOrder or {}) do
+            local m = sess.members and sess.members[key]
+            if m then
+                ns.Platform.Chat:Print(string.format("  [%s] %s | prov=%s | status=%s | plan=%s",
+                    m.isLeader and "L" or "M", m.name, tostring(m.provider), tostring(m.syncStatus),
+                    tostring(m.plan and m.plan.title or "none")))
+            end
+        end
+        ns.Platform.Chat:Print("Recent Logs:")
+        for _, entry in ipairs(ns.Logger:GetRecent(10)) do
+            ns.Platform.Chat:Print(string.format("  [%s:%s] %s", entry.level, entry.tag, entry.msg))
+        end
     elseif cmd == "options" or cmd == "settings" then
         if ns.SettingsPanel then ns.SettingsPanel:Open() end
     elseif cmd == "log" then

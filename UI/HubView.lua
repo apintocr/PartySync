@@ -18,18 +18,21 @@ local function ShowPortraitTooltip(owner, member)
     local L = ns.L
     GameTooltip:SetOwner(owner, "ANCHOR_BOTTOMRIGHT")
     local r, g, b = ns.Platform.Group:GetClassRGB(member.classToken)
+    local mr, mg, mb = T:RGB("muted")
+    local ir, ig, ib = T:RGB("ivory")
+    local gr, gg, gb = T:RGB("gold")
     GameTooltip:AddLine(member.name .. (member.isLeader and " ★" or ""), r, g, b)
-    GameTooltip:AddDoubleLine(L.TIP_PROVIDER, tostring(member.providerName or "Native"), T:RGB("muted"))
+    GameTooltip:AddDoubleLine(L.TIP_PROVIDER, tostring(member.providerName or "Native"), mr, mg, mb, ir, ig, ib)
     local planTxt = (member.plan and member.plan.title) or L.TIP_NO_PLAN
     if member.plan and member.plan.stop and member.plan.stop ~= "" then
         planTxt = planTxt .. " (" .. member.plan.stop .. ")"
     end
-    GameTooltip:AddDoubleLine(L.TIP_PLAN, planTxt, T:RGB("muted"))
+    GameTooltip:AddDoubleLine(L.TIP_PLAN, planTxt, mr, mg, mb, gr, gg, gb)
     local wpTxt = (member.waypoint and (member.waypoint.mapID or 0) > 0)
         and string.format("%s (%.1f, %.1f)", tostring(member.waypoint.title or ""), (member.waypoint.x or 0) * 100, (member.waypoint.y or 0) * 100)
         or L.TIP_NO_WP
-    GameTooltip:AddDoubleLine(L.TIP_WAYPOINT, wpTxt, T:RGB("muted"))
-    GameTooltip:AddDoubleLine(L.TIP_STATUS, tostring(member.statusLabel or ""), T:RGB("muted"))
+    GameTooltip:AddDoubleLine(L.TIP_WAYPOINT, wpTxt, mr, mg, mb, ir, ig, ib)
+    GameTooltip:AddDoubleLine(L.TIP_STATUS, tostring(member.statusLabel or ""), mr, mg, mb, ir, ig, ib)
     GameTooltip:Show()
 end
 
@@ -78,15 +81,15 @@ function HubView:EnsureFrame()
     title:SetText(L.ADDON_TITLE)
     T:Text(title, "gold")
 
-    local capPill = hdr:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    capPill:SetPoint("LEFT", title, "RIGHT", 8, 0)
-    T:Text(capPill, "emerald")
-    f.capPill = capPill
-
     local subtitle = hdr:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -2)
     T:Text(subtitle, "muted")
     f.subtitle = subtitle
+
+    local capPill = hdr:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    capPill:SetPoint("LEFT", subtitle, "RIGHT", 6, 0)
+    T:Text(capPill, "emerald")
+    f.capPill = capPill
 
     local closeBtn = K:CreateButton(hdr, { text = L.BTN_CLOSE, width = 24, height = 22 })
     closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -8, 0)
@@ -266,7 +269,7 @@ function HubView:EnsureFrame()
     local leftRail = CreateFrame("Frame", nil, tactical, BackdropTemplateMixin and "BackdropTemplate" or nil)
     leftRail:SetPoint("TOPLEFT", tactical, "TOPLEFT", 0, 0)
     leftRail:SetPoint("BOTTOMLEFT", tactical, "BOTTOMLEFT", 0, 0)
-    leftRail:SetWidth(212)
+    leftRail:SetWidth(224)
     K:ApplyWell(leftRail)
     f.leftRail = leftRail
 
@@ -306,12 +309,12 @@ function HubView:EnsureFrame()
     tlLeft:SetPoint("RIGHT", tlRight, "LEFT", -3, 0)
 
     local tlBox = CreateFrame("Frame", nil, rightCanvas, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    tlBox:SetPoint("TOPLEFT", chSub, "BOTTOMLEFT", 0, -6)
-    tlBox:SetPoint("RIGHT", rightCanvas, "RIGHT", 0, 0)
-    tlBox:SetHeight(82)
+    tlBox:SetPoint("TOPLEFT", rightCanvas, "TOPLEFT", 0, -38)
+    tlBox:SetPoint("TOPRIGHT", rightCanvas, "TOPRIGHT", 0, -38)
+    tlBox:SetHeight(86)
     K:ApplyWell(tlBox)
 
-    local tlScroll, tlContent = K:CreateScrollViewport(tlBox, { horizontal = true, draggable = true, contentWidth = 500, contentHeight = 72 })
+    local tlScroll, tlContent = K:CreateScrollViewport(tlBox, { horizontal = true, draggable = true, showScrollBar = true, contentWidth = 500, contentHeight = 72 })
     tlScroll:SetPoint("TOPLEFT", tlBox, "TOPLEFT", 4, -4)
     tlScroll:SetPoint("BOTTOMRIGHT", tlBox, "BOTTOMRIGHT", -4, 4)
     f.tlScroll = tlScroll
@@ -446,12 +449,19 @@ function HubView:EnsureFrame()
     f.beadPool = K:CreatePool(function(parent)
         local b = CreateFrame("Button", nil, parent)
         b:SetSize(96, 68)
+        b:RegisterForDrag("LeftButton")
+        b:SetScript("OnDragStart", function()
+            if f.tlScroll and f.tlScroll.StartDrag then f.tlScroll:StartDrag() end
+        end)
+        b:SetScript("OnDragStop", function()
+            if f.tlScroll and f.tlScroll.StopDrag then f.tlScroll:StopDrag() end
+        end)
         local bead = K:CreateBead(b, 26)
         bead:SetPoint("TOP", b, "TOP", 0, -2)
         b.bead = bead
         local line = b:CreateTexture(nil, "BACKGROUND")
         line:SetHeight(2)
-        line:SetWidth(38)
+        line:SetWidth(72)
         line:SetPoint("LEFT", bead, "RIGHT", 2, 0)
         T:Fill(line, "brass")
         b.line = line
@@ -602,10 +612,10 @@ function HubView:RenderTactical(f, analysis, ui)
     local curFilter = ui.chainFilter or "all"
 
     local filters = {
-        { k = "all", lbl = L.FILTER_ALL, w = 34 },
-        { k = "catchup", lbl = L.FILTER_CATCHUP, w = 60 },
-        { k = "everyone", lbl = L.FILTER_EVERYONE, w = 68 },
-        { k = "aligned", lbl = L.FILTER_ALIGNED, w = 48 },
+        { k = "all", lbl = L.FILTER_ALL, w = 32 },
+        { k = "catchup", lbl = L.FILTER_CATCHUP, w = 58 },
+        { k = "everyone", lbl = "Missing", w = 56 },
+        { k = "aligned", lbl = L.FILTER_ALIGNED, w = 52 },
     }
     f.filterPool:Begin()
     local fx = 0
@@ -677,14 +687,23 @@ function HubView:RenderTactical(f, analysis, ui)
         f.chSub:SetText("")
         f.stepText:SetText("")
         f.procText:SetText("")
+        f.stepWPBtn:SetScript("OnClick", nil)
+        f.stepWPBtn:SetLabelText(L.BTN_SET_WP, "dim")
+        f.btnSyncChain:SetLabelText(ns.Platform.Group:IsLeader() and L.BTN_SYNC_CATCHUP or L.BTN_REQUEST_PLAN)
+        f.btnSyncChain:SetScript("OnClick", function()
+            if ns.SyncService then ns.SyncService:ActionForRole() end
+        end)
+        f.btnQueueWPs:SetScript("OnClick", nil)
         f.beadPool:Begin()
         f.beadPool:End()
+        if f.tlScroll and f.tlScroll.RefreshScrollBar then f.tlScroll:RefreshScrollBar() end
         f.matrixRowPool:Begin()
         f.matrixRowPool:End()
         f.emptyChainMsg:Show()
         return
     end
     f.emptyChainMsg:Hide()
+    f.stepWPBtn:SetLabelText(L.BTN_SET_WP, "ivory")
 
     f.chHeader:SetText(selected.chainTitle)
     local zTxt = (selected.zone and selected.zone ~= "") and (selected.zone .. " · ") or ""
@@ -719,6 +738,9 @@ function HubView:RenderTactical(f, analysis, ui)
         end)
     end
     f.beadPool:End()
+    if f.tlScroll and f.tlScroll.RefreshScrollBar then
+        f.tlScroll:RefreshScrollBar()
+    end
 
     local activeStep = steps[stepIdx]
     if activeStep then
@@ -780,14 +802,23 @@ function HubView:RenderTactical(f, analysis, ui)
 
     -- Action buttons
     local isLeader = ns.Platform.Group:IsLeader()
-    f.btnSyncChain:SetLabelText(isLeader and L.BTN_SYNC_CATCHUP or L.BTN_REQUEST_PLAN)
-    f.btnSyncChain:SetScript("OnClick", function()
-        if isLeader then
-            ns.ChainService:SyncCatchUpPlan(selected)
-        else
-            ns.SyncService:RequestSync(false)
-        end
-    end)
+    local catchCap = ns.ProviderRegistry:GetCapability("catchup")
+    local hasCatchUp = catchCap and type(catchCap.GetFocus) == "function" and catchCap:GetFocus() ~= nil
+    if hasCatchUp and isLeader then
+        f.btnSyncChain:SetLabelText(L.BTN_END_CATCHUP)
+        f.btnSyncChain:SetScript("OnClick", function()
+            ns.ChainService:EndCatchUpAndSync()
+        end)
+    else
+        f.btnSyncChain:SetLabelText(isLeader and L.BTN_SYNC_CATCHUP or L.BTN_REQUEST_PLAN)
+        f.btnSyncChain:SetScript("OnClick", function()
+            if isLeader then
+                ns.ChainService:SyncCatchUpPlan(selected)
+            else
+                ns.SyncService:RequestSync(false)
+            end
+        end)
+    end
     f.btnQueueWPs:SetScript("OnClick", function()
         ns.ChainService:SyncPreQuestWaypoints(selected)
     end)
@@ -817,6 +848,19 @@ function HubView:Render()
     f.subtitle:SetText(string.format(L.ADDON_SUBTITLE, ns.Kernel:IsActive() and "Active" or "Dormant", count, (count == 1) and L.MEMBER_SINGULAR or L.MEMBER_PLURAL))
 
     local isGuided = (ui.mode == "guided")
+    if self.lastMode ~= ui.mode and not ns.Platform.Combat:InLockdown() then
+        self.lastMode = ui.mode
+        local db = ns.db or ns.Schema.DEFAULTS
+        if isGuided then
+            ns.Platform.UI:MakeResizable(f, 440, 340, 760, 640)
+            f:SetSize(db.guidedWidth or 520, db.guidedHeight or 380)
+        else
+            ns.Platform.UI:MakeResizable(f, 740, 460, 1280, 880)
+            f:SetSize(db.hubWidth or 760, db.hubHeight or 560)
+        end
+        ns.InspectorDrawer:UpdateAnchor()
+    end
+
     f.guideBtn:SetActiveState(isGuided)
     f.tacBtn:SetActiveState(not isGuided)
     f.drawerBtn:SetLabelText(ui.drawerOpen and L.BTN_INSPECTOR_OPEN or L.BTN_INSPECTOR_CLOSED)
@@ -857,9 +901,9 @@ function HubView:Render()
 end
 
 function HubView:Show()
+    ns.Store:Patch("ui", { hubOpen = true }, true)
     self:EnsureFrame()
     ns.Kernel:SetHubOpen(true)
-    ns.Store:Patch("ui", { hubOpen = true })
     if ns.SessionService then ns.SessionService:RebuildSession() end
     if ns.ChainService then ns.ChainService:RefreshAnalysis() end
     self:Render()

@@ -90,10 +90,24 @@ function InspectorDrawer:EnsureFrame(hubFrame)
     T:Text(sideBadge, "dim")
     f.sideBadge = sideBadge
 
-    local hideBtn = K:CreateButton(hdr, { text = L.BTN_HIDE, width = 50, height = 20 })
+    local hideBtn = K:CreateButton(hdr, { text = L.BTN_HIDE, width = 46, height = 20 })
     hideBtn:SetPoint("TOPRIGHT", hdr, "TOPRIGHT", -10, -8)
     hideBtn:SetScript("OnClick", function()
         ns.Store:Patch("ui", { drawerOpen = false })
+    end)
+
+    local refBtn = K:CreateButton(hdr, { text = L.BTN_REFRESH, width = 56, height = 20 })
+    refBtn:SetPoint("RIGHT", hideBtn, "LEFT", -6, 0)
+    refBtn:SetScript("OnClick", function()
+        if ns.SessionService then
+            ns.SessionService:RequestPartyHello()
+            ns.SessionService:BroadcastPresence(true)
+        end
+        if ns.QuestDiffService then ns.QuestDiffService:RequestPartyLogs(false) end
+        if ns.ChainService then
+            ns.ChainService:RequestChainStatus(true)
+            ns.ChainService:RefreshAnalysis()
+        end
     end)
 
     -- Tabs
@@ -220,6 +234,14 @@ function InspectorDrawer:EnsureFrame(hubFrame)
     f.qScroll = qScroll
     f.qContent = qContent
 
+    local emptyQuests = questsPane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    emptyQuests:SetPoint("CENTER", qScroll, "CENTER", 0, 0)
+    emptyQuests:SetWidth(260)
+    emptyQuests:SetJustifyH("CENTER")
+    T:Text(emptyQuests, "muted")
+    emptyQuests:Hide()
+    f.emptyQuests = emptyQuests
+
     -- Tab 3: Party Plans
     local plansPane = CreateFrame("Frame", nil, body)
     plansPane:SetAllPoints(body)
@@ -319,29 +341,32 @@ function InspectorDrawer:RenderMapTab(f, sess, ui)
     local focusKey = ui.mapFocusMember or "all"
 
     f.mapPillPool:Begin()
+    local barW = math.max(240, f.mapFilterBar:GetWidth() or 360)
+    local totalPills = math.min(#order, 5) + 1
+    local pillW = math.max(46, math.min(68, math.floor((barW - (totalPills - 1) * 4) / math.max(1, totalPills))))
     local x = 0
     local allBtn = f.mapPillPool:Acquire(f.mapFilterBar)
     allBtn:SetPoint("TOPLEFT", f.mapFilterBar, "TOPLEFT", x, 0)
-    allBtn:SetWidth(64)
+    allBtn:SetWidth(pillW)
     allBtn:SetLabelText(L.DRAWER_ALL_PARTY)
     allBtn:SetActiveState(focusKey == "all")
     allBtn:SetScript("OnClick", function()
         ns.Store:Patch("ui", { mapFocusMember = "all" })
     end)
-    x = x + 68
-    for i = 1, #order do
+    x = x + pillW + 4
+    for i = 1, math.min(#order, 5) do
         local m = members[order[i]]
         if m then
             local b = f.mapPillPool:Acquire(f.mapFilterBar)
             b:SetPoint("TOPLEFT", f.mapFilterBar, "TOPLEFT", x, 0)
-            b:SetWidth(62)
+            b:SetWidth(pillW)
             b:SetLabelText(m.name)
             b:SetActiveState(focusKey == m.key)
             local mKey = m.key
             b:SetScript("OnClick", function()
                 ns.Store:Patch("ui", { mapFocusMember = mKey })
             end)
-            x = x + 66
+            x = x + pillW + 4
         end
     end
     f.mapPillPool:End()
@@ -377,20 +402,23 @@ function InspectorDrawer:RenderQuestsTab(f, sess, ui)
     local activeMember = activeKey and members[activeKey] or nil
 
     f.qMemberPool:Begin()
+    local qBarW = math.max(240, f.qMemberBar:GetWidth() or 360)
+    local qCount = math.max(1, math.min(#order, 5))
+    local qPillW = math.max(50, math.min(72, math.floor((qBarW - (qCount - 1) * 4) / qCount)))
     local x = 0
-    for i = 1, #order do
+    for i = 1, math.min(#order, 5) do
         local m = members[order[i]]
         if m then
             local b = f.qMemberPool:Acquire(f.qMemberBar)
             b:SetPoint("TOPLEFT", f.qMemberBar, "TOPLEFT", x, 0)
-            b:SetWidth(64)
+            b:SetWidth(qPillW)
             b:SetLabelText(m.name)
             b:SetActiveState(activeKey == m.key)
             local mKey = m.key
             b:SetScript("OnClick", function()
                 ns.Store:Patch("ui", { inspectedMember = mKey })
             end)
-            x = x + 68
+            x = x + qPillW + 4
         end
     end
     f.qMemberPool:End()
@@ -449,6 +477,13 @@ function InspectorDrawer:RenderQuestsTab(f, sess, ui)
     end
     f.questRowPool:End()
     f.qContent:SetHeight(math.max(40, y))
+
+    if #qList == 0 then
+        f.emptyQuests:SetText(string.format(L.QEMPTY_FILTER, (activeMember and activeMember.name) or tostring(activeKey or "")))
+        f.emptyQuests:Show()
+    else
+        f.emptyQuests:Hide()
+    end
 
     if activeMember then
         f.ctxLabel:SetText(string.format(L.DRAWER_CTX_QUESTS, activeMember.name, tostring(activeMember.providerName or "Native")))
@@ -530,9 +565,7 @@ function InspectorDrawer:Render()
 end
 
 function InspectorDrawer:OnInit()
-    ns.Store:Subscribe("session", self, function() InspectorDrawer:Render() end)
-    ns.Store:Subscribe("analysis", self, function() InspectorDrawer:Render() end)
-    ns.Store:Subscribe("ui", self, function() InspectorDrawer:Render() end)
+    -- Rendered by HubView:Render() as a single coordinated pass (no duplicate subscriptions).
 end
 
 ns.Kernel:Register("InspectorDrawer", InspectorDrawer)
