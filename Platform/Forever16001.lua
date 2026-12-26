@@ -20,6 +20,15 @@ local Platform = {
 }
 ns.Platform = Platform
 
+local function IsSecret(v)
+    if type(issecretvalue) ~= "function" then
+        return false
+    end
+    local ok, r = pcall(issecretvalue, v)
+    return ok and r == true
+end
+Platform.IsSecret = IsSecret
+
 local SEND_ERRORS = {
     [0] = "ok",
     [1] = "invalid_prefix",
@@ -80,6 +89,17 @@ end
 -- Chat & Addon Messaging
 ----------------------------------------------------------------------------
 
+function Platform.Chat:IsPrefixRegistered(prefix)
+    if not (C_ChatInfo and type(C_ChatInfo.IsAddonMessagePrefixRegistered) == "function") then
+        return nil
+    end
+    local ok, res = pcall(C_ChatInfo.IsAddonMessagePrefixRegistered, prefix)
+    if not ok then
+        return nil
+    end
+    return res == true
+end
+
 function Platform.Chat:RegisterPrefix(prefix)
     if not (C_ChatInfo and type(C_ChatInfo.RegisterAddonMessagePrefix) == "function") then
         return false, "no_chat_info"
@@ -88,7 +108,10 @@ function Platform.Chat:RegisterPrefix(prefix)
     if not ok then
         return false, tostring(res)
     end
-    return true, res
+    if res == nil or res == true or res == 0 or res == 1 then
+        return true, res
+    end
+    return false, res
 end
 
 function Platform.Chat:SendAddonMessage(prefix, message, channel, target)
@@ -105,10 +128,10 @@ function Platform.Chat:SendAddonMessage(prefix, message, channel, target)
     if not ok then
         return false, tostring(res)
     end
-    if type(res) == "number" and res ~= 0 then
-        return false, SEND_ERRORS[res] or ("err_" .. tostring(res))
+    if res == nil or res == 0 or res == true then
+        return true, 0
     end
-    return true, 0
+    return false, SEND_ERRORS[res] or ("err_" .. tostring(res))
 end
 
 function Platform.Chat:Print(text)
@@ -222,10 +245,14 @@ function Platform.Group:GetRoleKey()
 end
 
 function Platform.Group:ShortName(name)
-    if type(name) ~= "string" or name == "" then
+    if IsSecret(name) or type(name) ~= "string" or name == "" then
         return nil
     end
-    return name:match("^([^%-]+)") or name
+    local trimmed = name:gsub("^%s+", "")
+    if trimmed == "" then
+        return nil
+    end
+    return trimmed:match("^([^%-%s]+)") or trimmed
 end
 
 function Platform.Group:FullUnitName(unit)
@@ -238,12 +265,16 @@ function Platform.Group:FullUnitName(unit)
     elseif type(UnitName) == "function" then
         name, realm = UnitName(unit)
     end
-    if type(name) ~= "string" or name == "" then
+    if IsSecret(name) or type(name) ~= "string" or name == "" then
         return nil
     end
-    if type(realm) ~= "string" or realm == "" then
+    if IsSecret(realm) or type(realm) ~= "string" or realm == "" then
+        realm = nil
         if type(GetNormalizedRealmName) == "function" then
-            realm = GetNormalizedRealmName()
+            local norm = GetNormalizedRealmName()
+            if not IsSecret(norm) and type(norm) == "string" and norm ~= "" then
+                realm = norm
+            end
         end
     end
     if type(realm) == "string" and realm ~= "" then
@@ -261,16 +292,16 @@ function Platform.Group:FullPlayerName()
 end
 
 function Platform.Group:IsSelf(sender)
-    if type(sender) ~= "string" or sender == "" then
+    if IsSecret(sender) or type(sender) ~= "string" or sender == "" then
         return false
     end
     local fullMe = self:FullPlayerName()
     local shortMe = self:PlayerName()
     local shortSender = self:ShortName(sender)
-    if fullMe and sender == fullMe then
+    if fullMe and sender:lower() == fullMe:lower() then
         return true
     end
-    if shortMe and shortSender and shortSender == shortMe then
+    if shortMe and shortSender and shortSender:lower() == shortMe:lower() then
         return true
     end
     return false
@@ -280,6 +311,12 @@ function Platform.Group:GetUnitClass(unit)
     local localized, token
     if type(UnitClass) == "function" then
         localized, token = UnitClass(unit)
+    end
+    if IsSecret(token) then
+        token = nil
+    end
+    if IsSecret(localized) then
+        localized = nil
     end
     return token, localized
 end

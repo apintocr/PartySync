@@ -299,6 +299,143 @@ do
     Assert(type(prov) == "table" and prov.capCount >= 1, "ProviderRegistry OnInit populates cap summary while dormant")
 end
 
+-- Suite 8: Peer discovery (v1.0.3) — space-delimited names, secret values, symmetric reply & Router retry
+do
+    local secretSentinel = "__SECRET__"
+    local prevIsSecret = rawget(_G, "issecretvalue")
+    rawset(_G, "issecretvalue", function(v) return v == secretSentinel end)
+
+    local prevCChatInfo = rawget(_G, "C_ChatInfo")
+    local prevUnitFullName = rawget(_G, "UnitFullName")
+    local prevIsInGroup = rawget(_G, "IsInGroup")
+    local prevIsInRaid = rawget(_G, "IsInRaid")
+    local prevUnitExists = rawget(_G, "UnitExists")
+    local prevUnitIsGroupLeader = rawget(_G, "UnitIsGroupLeader")
+    local prevUnitClass = rawget(_G, "UnitClass")
+    local prevGetTime = rawget(_G, "GetTime")
+    local prevCTimer = rawget(_G, "C_Timer")
+
+    local fakeTime = 200
+    local timers = {}
+    local sendCalls = {}
+    local sendMode = "ok"
+
+    rawset(_G, "GetTime", function() return fakeTime end)
+    rawset(_G, "C_Timer", { After = function(_, fn) timers[#timers + 1] = fn end })
+    rawset(_G, "IsInGroup", function() return true end)
+    rawset(_G, "IsInRaid", function() return false end)
+    rawset(_G, "UnitExists", function(u) return u == "party1" or u == "player" end)
+    rawset(_G, "UnitIsGroupLeader", function(u) return u == "player" end)
+    rawset(_G, "UnitClass", function(u)
+        if u == "player" then return "Paladin", "PALADIN" end
+        return "Mage", "MAGE"
+    end)
+    rawset(_G, "UnitFullName", function(u)
+        if u == "player" then return "Anteryus", "Moonlight" end
+        if u == "party1" then return "Anterya", "Moonlight" end
+        return nil
+    end)
+    rawset(_G, "C_ChatInfo", {
+        IsAddonMessagePrefixRegistered = function() return false end,
+        RegisterAddonMessagePrefix = function() return 0 end,
+        SendAddonMessage = function(prefix, msg, chan)
+            sendCalls[#sendCalls + 1] = { prefix = prefix, msg = msg, chan = chan }
+            if sendMode == "throttle_once" then
+                sendMode = "ok"
+                return 3
+            elseif sendMode == "refuse" then
+                return 9
+            end
+            return 0
+        end,
+    })
+
+    LoadModule("Platform/Forever16001.lua")
+    AssertEq(ns.Platform.Group:ShortName("Anterya-Moonlight"), "Anterya", "ShortName strips hyphen realm")
+    AssertEq(ns.Platform.Group:ShortName("Anterya Moonlight"), "Anterya", "ShortName strips space realm")
+    AssertEq(ns.Platform.Group:ShortName("Anterya"), "Anterya", "ShortName preserves bare name")
+    AssertEq(ns.Platform.Group:ShortName(secretSentinel), nil, "ShortName rejects secret value")
+    AssertEq(ns.Platform.Group:IsSelf("Anteryus Moonlight"), true, "IsSelf matches space-delimited self")
+    AssertEq(ns.Platform.Group:IsSelf("anteryus-moonlight"), true, "IsSelf matches case-insensitive hyphen self")
+    AssertEq(ns.Platform.Group:IsSelf(secretSentinel), false, "IsSelf rejects secret value")
+
+    -- Test Router stats & throttle retry
+    LoadModule("Net/Router.lua")
+    ns.Router:OnInit()
+    ns.Router.stats = { sent = 0, received = 0, refused = 0, retried = 0 }
+    sendCalls = {}
+    timers = {}
+    sendMode = "ok"
+    local ok1 = ns.Router:Send("HELLO_REQ", {})
+    Assert(ok1 == true, "Router:Send ok returns true")
+    AssertEq(ns.Router.stats.sent, 1, "Router stats.sent incremented")
+
+    sendMode = "refuse"
+    local ok2, err2 = ns.Router:Send("HELLO_REQ", {})
+    AssertEq(ok2, false, "Router:Send refused returns false")
+    AssertEq(err2, "general_error", "Router:Send maps result 9")
+    AssertEq(ns.Router.stats.refused, 1, "Router stats.refused incremented")
+
+    sendMode = "throttle_once"
+    timers = {}
+    local ok3 = ns.Router:Send("HELLO_REQ", {})
+    Assert(ok3 == true, "Router:Send throttle retry returns true")
+    AssertEq(ns.Router.stats.retried, 1, "Router stats.retried incremented")
+    AssertEq(#timers, 1, "Router queued one retry timer")
+    timers[1]()
+    AssertEq(ns.Router.stats.sent, 2, "Router retry succeeded and incremented stats.sent")
+
+    -- Test SessionService peer discovery with space-delimited sender & single symmetric reply
+    LoadModule("Services/SessionService.lua")
+    ns.Kernel.active = true
+    ns.SessionService:OnSleep()
+    ns.SessionService:OnWake()
+    -- Clear initial wake timers/sends
+    timers = {}
+    sendCalls = {}
+    fakeTime = 210
+
+    -- First HELLO from space-delimited "Anterya Moonlight"
+    local helloFrame = ns.Framer:Pack(50, "HELLO", ns.Codec:Encode("HELLO", {
+        ver = "1.0.3",
+        caps = "plan,waypoint",
+        planProvider = "native",
+        planSig = "none",
+    }))[1]
+    ns.Router:OnAddonMessage(ns.Framer.PREFIX, helloFrame, "PARTY", "Anterya Moonlight", false)
+    local sess = ns.Store:Get("session")
+    Assert(sess.members.Anterya ~= nil, "Party member Anterya exists in session")
+    AssertEq(sess.members.Anterya.hasAddon, true, "HELLO from 'Anterya Moonlight' marks Anterya hasAddon=true")
+    AssertEq(sess.members.Anterya.version, "1.0.3", "Version recorded from HELLO")
+
+    -- Drain the single symmetric staggered reply (HELLO + PLAN_STATE + MEMBER_WP)
+    local replyTimerCount = #timers
+    AssertEq(replyTimerCount, 3, "First HELLO triggers one staggered reply (HELLO + PLAN_STATE + MEMBER_WP)")
+    while #timers > 0 do
+        table.remove(timers, 1)()
+    end
+    local sendsAfterFirst = #sendCalls
+    AssertEq(sendsAfterFirst, 3, "Staggered reply sent 3 messages")
+
+    -- Second HELLO from same peer must NOT trigger another symmetric reply
+    timers = {}
+    fakeTime = 220
+    ns.Router:OnAddonMessage(ns.Framer.PREFIX, helloFrame, "PARTY", "Anterya-Moonlight", false)
+    AssertEq(#timers, 0, "Second HELLO does not trigger duplicate reply")
+
+    -- Restore globals
+    rawset(_G, "issecretvalue", prevIsSecret)
+    rawset(_G, "C_ChatInfo", prevCChatInfo)
+    rawset(_G, "UnitFullName", prevUnitFullName)
+    rawset(_G, "IsInGroup", prevIsInGroup)
+    rawset(_G, "IsInRaid", prevIsInRaid)
+    rawset(_G, "UnitExists", prevUnitExists)
+    rawset(_G, "UnitIsGroupLeader", prevUnitIsGroupLeader)
+    rawset(_G, "UnitClass", prevUnitClass)
+    rawset(_G, "GetTime", prevGetTime)
+    rawset(_G, "C_Timer", prevCTimer)
+end
+
 print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
 if failed > 0 then
     os.exit(1)

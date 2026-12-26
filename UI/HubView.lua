@@ -392,6 +392,12 @@ function HubView:EnsureFrame()
     local btnRefresh = K:CreateButton(actBar, { text = L.BTN_REFRESH, width = 62, height = 24 })
     btnRefresh:SetPoint("RIGHT", actBar, "RIGHT", 0, 0)
     btnRefresh:SetScript("OnClick", function()
+        if ns.SessionService then
+            ns.SessionService:PingParty()
+        end
+        if ns.QuestDiffService then
+            ns.QuestDiffService:RequestPartyLogs(true)
+        end
         if ns.ChainService then
             ns.ChainService:RequestChainStatus(false)
             ns.ChainService:RefreshAnalysis()
@@ -964,7 +970,14 @@ function HubView:Show()
     ns.Store:Patch("ui", { hubOpen = true }, true)
     self:EnsureFrame()
     ns.Kernel:SetHubOpen(true)
-    if ns.SessionService then ns.SessionService:RebuildSession() end
+    if ns.SessionService then
+        ns.SessionService:RebuildSession()
+        if ns.SessionService:HasMissingPeers() and ns.Scheduler then
+            ns.Scheduler:Throttle("hub_open_hello", 3.0, function()
+                ns.SessionService:PingParty()
+            end)
+        end
+    end
     if ns.ChainService then ns.ChainService:RefreshAnalysis() end
     self:Render()
 end

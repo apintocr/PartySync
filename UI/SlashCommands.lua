@@ -52,20 +52,45 @@ function SlashCommands:Handle(raw)
         ns.Store:Patch("ui", { mode = "tactical" })
         if ns.db then ns.db.mode = "tactical" end
         if ns.HubView then ns.HubView:Show() end
+    elseif cmd == "hello" or cmd == "discover" then
+        if ns.SessionService and ns.SessionService:PingParty() then
+            ns.Logger:Info("Sent party discovery ping (HELLO_REQ + staggered presence).", false)
+        else
+            ns.Logger:Info(ns.L.CHAT_NOT_IN_PARTY, false)
+        end
     elseif cmd == "test" then
         if ns.SyncService then ns.SyncService:RunLoopbackTest() end
     elseif cmd == "status" then
         PrintStatus()
     elseif cmd == "diag" then
         PrintStatus()
+        local rStats = (ns.Router and ns.Router.stats) or {}
+        ns.Platform.Chat:Print(string.format(
+            "Router: prefixReg=%s (%s) | tx=%d rx=%d refused=%d retried=%d | lastErr=%s | lastRx=%s from %s (raw: %s)",
+            tostring(ns.Router and ns.Router.prefixRegistered),
+            tostring(rStats.prefixResult),
+            rStats.sent or 0,
+            rStats.received or 0,
+            rStats.refused or 0,
+            rStats.retried or 0,
+            tostring(rStats.lastError or "none"),
+            tostring(rStats.lastRxType or "-"),
+            tostring(rStats.lastRxSender or "-"),
+            tostring(rStats.lastRxRawSender or "-")
+        ))
         local sess = ns.Store:Get("session") or {}
         ns.Platform.Chat:Print(string.format("Members: %d | Leader: %s | Channel: %s",
             #(sess.memberOrder or {}), tostring(sess.leaderKey or "?"), tostring(sess.channel or "none")))
         for _, key in ipairs(sess.memberOrder or {}) do
             local m = sess.members and sess.members[key]
             if m then
-                ns.Platform.Chat:Print(string.format("  [%s] %s | prov=%s | status=%s | plan=%s",
-                    m.isLeader and "L" or "M", m.name, tostring(m.provider), tostring(m.syncStatus),
+                ns.Platform.Chat:Print(string.format("  [%s] %s | addon=%s ver=%s | prov=%s | status=%s | plan=%s",
+                    m.isLeader and "L" or "M",
+                    m.name,
+                    m.hasAddon and "yes" or "NO",
+                    tostring(m.version or "-"),
+                    tostring(m.provider),
+                    tostring(m.syncStatus),
                     tostring(m.plan and m.plan.title or "none")))
             end
         end

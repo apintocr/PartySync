@@ -8,6 +8,7 @@ local SessionService = {
     remotePlans = {},
     remoteWaypoints = {},
     remoteAcks = {},
+    answeredAt = {},
     lastLeaderWP = nil,
 }
 ns.SessionService = SessionService
@@ -20,7 +21,14 @@ local function ShortName(sender)
     if ns.Platform and ns.Platform.Group then
         return ns.Platform.Group:ShortName(sender) or tostring(sender or "?")
     end
-    return tostring(sender or "?"):match("^([^%-]+)") or tostring(sender or "?")
+    local s = tostring(sender or "?")
+    local trimmed = s:gsub("^%s+", "")
+    return trimmed:match("^([^%-%s]+)") or trimmed
+end
+
+local function KeyOf(sender)
+    local s = ShortName(sender)
+    return s and s:lower() or "?"
 end
 
 function SessionService:BuildLocalPlanState()
@@ -117,12 +125,13 @@ function SessionService:RebuildSession()
     if inParty and G then
         for _, u in ipairs(G:GetPartyUnits()) do
             local key = u.name
+            local lk = KeyOf(u.name)
             if u.isLeader then
                 leaderKey = key
             end
-            local info = self.remoteInfo[key]
-            local rPlan = self.remotePlans[key]
-            local rWP = self.remoteWaypoints[key]
+            local info = self.remoteInfo[lk]
+            local rPlan = self.remotePlans[lk]
+            local rWP = self.remoteWaypoints[lk]
             local provId = (info and info.planProvider) or (rPlan and rPlan.provider) or "native"
             local provName = (provId == "queston") and "Queston Forever" or ((provId == "native") and "Native Fallback" or provId)
 
@@ -141,7 +150,7 @@ function SessionService:RebuildSession()
                 providerName = provName,
                 plan = rPlan or { provider = provId, sig = "none", stop = "", title = ns.L.TIP_NO_PLAN, isCatchUp = false },
                 waypoint = rWP,
-                ackStatus = self.remoteAcks[key],
+                ackStatus = self.remoteAcks[lk],
             }
             order[#order + 1] = key
         end
@@ -199,6 +208,81 @@ function SessionService:BroadcastPresence(includeWP)
     end
 end
 
+function SessionService:HasMissingPeers()
+    local G = ns.Platform and ns.Platform.Group
+    if not G or not G:IsInParty() then
+        return false
+    end
+    for _, u in ipairs(G:GetPartyUnits()) do
+        local lk = KeyOf(u.name)
+        if not self.remoteInfo[lk] and not self.remotePlans[lk] and not self.remoteWaypoints[lk] then
+            return true
+        end
+    end
+    return false
+end
+
+function SessionService:SendStaggeredPresence(includeWP, baseDelay)
+    if not (ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty()) then
+        return
+    end
+    local d0 = tonumber(baseDelay) or 0
+    local function Later(delay, fn)
+        if delay <= 0 or not (ns.Platform and ns.Platform.Time) then
+            fn()
+        else
+            ns.Platform.Time:After(delay, fn)
+        end
+    end
+    Later(d0, function()
+        SessionService:BroadcastHello()
+    end)
+    Later(d0 + 0.15, function()
+        if not (ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty()) then return end
+        local plan = SessionService:BuildLocalPlanState()
+        ns.Router:Send("PLAN_STATE", plan)
+    end)
+    if includeWP ~= false then
+        Later(d0 + 0.30, function()
+            if not (ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty()) then return end
+            local wp = SessionService:BuildLocalWaypoint()
+            ns.Router:Send("MEMBER_WP", wp or { questID = 0, mapID = 0, x = 0, y = 0, title = "" })
+        end)
+    end
+end
+
+function SessionService:PingParty()
+    if not (ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty()) then
+        return false
+    end
+    self:RequestPartyHello()
+    self:SendStaggeredPresence(true, 0.20)
+    return true
+end
+
+function SessionService:ScheduleRetry()
+    if not ns.Scheduler then
+        return
+    end
+    ns.Scheduler:Debounce("session_hello_retry", 10.0, function()
+        if not (ns.Kernel:IsActive() and ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty()) then
+            return
+        end
+        if not SessionService:HasMissingPeers() then
+            return
+        end
+        SessionService:RequestPartyHello()
+        if ns.Platform and ns.Platform.Time then
+            ns.Platform.Time:After(0.20, function()
+                SessionService:BroadcastHello()
+            end)
+        else
+            SessionService:BroadcastHello()
+        end
+        SessionService:ScheduleRetry()
+    end)
+end
+
 function SessionService:RequestPartyHello()
     if ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty() then
         ns.Router:Send("HELLO_REQ", {})
@@ -206,8 +290,8 @@ function SessionService:RequestPartyHello()
 end
 
 function SessionService:SetMemberAck(sender, status)
-    local key = ShortName(sender)
-    self.remoteAcks[key] = status
+    local lk = KeyOf(sender)
+    self.remoteAcks[lk] = status
     self:RebuildSession()
 end
 
@@ -247,16 +331,34 @@ function SessionService:OnWake()
     local bus = ns.EventBus
     local sched = ns.Scheduler
 
+    local function MarkAndMaybeReply(sender, isReq)
+        local lk = KeyOf(sender)
+        local wasKnown = (SessionService.remoteInfo[lk] ~= nil
+            or SessionService.remotePlans[lk] ~= nil
+            or SessionService.remoteWaypoints[lk] ~= nil)
+        local now = Now()
+        local lastReply = SessionService.answeredAt[lk] or -999
+        if isReq then
+            if (now - lastReply) >= 4.0 then
+                SessionService.answeredAt[lk] = now
+                SessionService:SendStaggeredPresence(true, 0.20)
+            end
+        elseif not wasKnown and (now - lastReply) >= 4.0 then
+            SessionService.answeredAt[lk] = now
+            SessionService:SendStaggeredPresence(true, 0.25)
+        end
+    end
+
     ns.Router:RegisterHandler("HELLO_REQ", self, function(sender)
         if ns.Platform.Group:IsSelf(sender) then return end
-        SessionService:BroadcastHello()
-        SessionService:BroadcastPresence(true)
+        MarkAndMaybeReply(sender, true)
     end)
 
     ns.Router:RegisterHandler("HELLO", self, function(sender, data)
         if ns.Platform.Group:IsSelf(sender) then return end
-        local key = ShortName(sender)
-        SessionService.remoteInfo[key] = {
+        local lk = KeyOf(sender)
+        MarkAndMaybeReply(sender, false)
+        SessionService.remoteInfo[lk] = {
             ver = data.ver,
             caps = data.caps,
             planProvider = data.planProvider,
@@ -268,18 +370,20 @@ function SessionService:OnWake()
 
     ns.Router:RegisterHandler("PLAN_STATE", self, function(sender, data)
         if ns.Platform.Group:IsSelf(sender) then return end
-        local key = ShortName(sender)
-        SessionService.remotePlans[key] = data
+        local lk = KeyOf(sender)
+        MarkAndMaybeReply(sender, false)
+        SessionService.remotePlans[lk] = data
         SessionService:RebuildSession()
     end)
 
     ns.Router:RegisterHandler("MEMBER_WP", self, function(sender, data)
         if ns.Platform.Group:IsSelf(sender) then return end
-        local key = ShortName(sender)
+        local lk = KeyOf(sender)
+        MarkAndMaybeReply(sender, false)
         if (data.mapID or 0) > 0 then
-            SessionService.remoteWaypoints[key] = data
+            SessionService.remoteWaypoints[lk] = data
         else
-            SessionService.remoteWaypoints[key] = nil
+            SessionService.remoteWaypoints[lk] = nil
         end
         SessionService:RebuildSession()
     end)
@@ -287,8 +391,8 @@ function SessionService:OnWake()
     bus:Subscribe("GROUP_CHANGED", self, function()
         SessionService:RebuildSession()
         sched:Debounce("session_hello", 0.8, function()
-            SessionService:BroadcastHello()
-            SessionService:BroadcastPresence(true)
+            SessionService:PingParty()
+            SessionService:ScheduleRetry()
         end)
     end)
 
@@ -308,9 +412,8 @@ function SessionService:OnWake()
 
     self:RebuildSession()
     sched:Debounce("session_wake_hello", 0.5, function()
-        SessionService:RequestPartyHello()
-        SessionService:BroadcastHello()
-        SessionService:BroadcastPresence(true)
+        SessionService:PingParty()
+        SessionService:ScheduleRetry()
     end)
 end
 
@@ -318,6 +421,7 @@ function SessionService:OnSleep()
     ns.Router:UnregisterOwner(self)
     ns.EventBus:UnsubscribeOwner(self)
     ns.Scheduler:Cancel("session_hello")
+    ns.Scheduler:Cancel("session_hello_retry")
     ns.Scheduler:Cancel("session_plan_push")
     ns.Scheduler:Cancel("session_wp_push")
     ns.Scheduler:Cancel("session_wake_hello")
@@ -325,6 +429,7 @@ function SessionService:OnSleep()
     self.remotePlans = {}
     self.remoteWaypoints = {}
     self.remoteAcks = {}
+    self.answeredAt = {}
     self.lastLeaderWP = nil
 end
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.3 (2026-12-26)
+- **Fixed party peer discovery ("No Addon" when party member has PartySync):**
+  - `Platform.Group:ShortName` now normalizes both hyphenated (`"Anterya-Moonlight"`) and space-delimited (`"Anterya Moonlight"`) WoW Forever `1.60.1` sender names, and `SessionService` keys remote peer tables by lowercase short name.
+  - `SessionService` now performs staggered presence broadcasts (`HELLO` -> `PLAN_STATE` -> `MEMBER_WP`), sends symmetric one-shot replies when discovering an unknown peer, pings on `GROUP_CHANGED` / Hub open (throttled) / Hub Refresh button, and retries discovery every 10s while any party member still shows `No Addon`.
+  - Added `issecretvalue` guards on `CHAT_MSG_ADDON` arguments and unit name/class lookups.
+  - `Net/Router.lua` now tracks `prefixRegistered`, `prefixResult`, `sent`, `received`, `refused`, `retried`, `lastError`, and last RX sender details, checks `C_ChatInfo.IsAddonMessagePrefixRegistered` before registering, and retries once on `addon_throttle` / `channel_throttle`.
+  - Enhanced `/ps diag` with Router stats and per-member `addon=yes/NO ver=...` output, and added `/ps hello` (`/ps discover`).
+- Added Suite 8 regression tests covering space-delimited names, secret values, symmetric handshake deduplication, and Router throttle retry/stats.
+
 ## v1.0.2 (2026-12-26)
 - **Fixed live party messaging (`V2` wire format):** Switched `Net/Framer.lua` delimiter from `|` to `^` (`V2^<id>^<idx>/<total>^<type>^<payload>`) and escaped `|` / `^` inside `Net/Codec.lua`. Previously, `V1|1|1/1|HELLO|` contained `|H` (WoW chat hyperlink escape), causing the server to silently drop or reject party addon messages.
 - **Added always-visible Quick Sync Bar:** Added a compact button strip directly under the Party Roster Strip (visible in both Guided & Tactical modes) with simple 1-click **Sync Waypoint**, **Sync Plan**, and **Sync All** (Leader) / **Request Sync** and **Copy Leader WP** (Member) / **Test Loopback** and **Ping My Pos** (Solo).

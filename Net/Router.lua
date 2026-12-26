@@ -9,18 +9,48 @@ local Router = {
     nextMsgId = 1,
     eventFrame = nil,
     prefixRegistered = false,
+    stats = {
+        sent = 0,
+        received = 0,
+        refused = 0,
+        retried = 0,
+        lastError = nil,
+        lastRxType = nil,
+        lastRxSender = nil,
+        lastRxRawSender = nil,
+        prefixResult = nil,
+    },
 }
 ns.Router = Router
 
+function Router:EnsurePrefix()
+    local chat = ns.Platform and ns.Platform.Chat
+    if not chat then
+        return false
+    end
+    if type(chat.IsPrefixRegistered) == "function" then
+        local already = chat:IsPrefixRegistered(ns.Framer.PREFIX)
+        if already == true then
+            self.prefixRegistered = true
+            return true
+        end
+    end
+    if not self.prefixRegistered then
+        local ok, res = chat:RegisterPrefix(ns.Framer.PREFIX)
+        self.prefixRegistered = (ok == true)
+        self.stats.prefixResult = res
+        return self.prefixRegistered
+    end
+    return true
+end
+
 function Router:OnInit()
     self.reassembler = ns.Framer:NewReassembler(ns.Framer.DEFAULT_TTL)
-    if not self.prefixRegistered and ns.Platform and ns.Platform.Chat then
-        local ok = ns.Platform.Chat:RegisterPrefix(ns.Framer.PREFIX)
-        self.prefixRegistered = (ok == true)
-    end
+    self:EnsurePrefix()
 end
 
 function Router:OnWake()
+    self:EnsurePrefix()
     if not self.eventFrame and type(CreateFrame) == "function" then
         local f = CreateFrame("Frame")
         self.eventFrame = f
@@ -78,6 +108,12 @@ function Router:Dispatch(msgType, sender, data, channel, isLoopback)
 end
 
 function Router:OnAddonMessage(prefix, rawFrame, channel, sender, isLoopback)
+    local isSec = ns.Platform and ns.Platform.IsSecret
+    if type(isSec) == "function" then
+        if isSec(prefix) or isSec(rawFrame) or isSec(channel) or isSec(sender) then
+            return
+        end
+    end
     if prefix ~= ns.Framer.PREFIX then
         return
     end
@@ -100,6 +136,10 @@ function Router:OnAddonMessage(prefix, rawFrame, channel, sender, isLoopback)
         end
         return
     end
+    self.stats.received = (self.stats.received or 0) + 1
+    self.stats.lastRxType = msgType
+    self.stats.lastRxRawSender = senderKey
+    self.stats.lastRxSender = (ns.Platform and ns.Platform.Group and ns.Platform.Group:ShortName(senderKey)) or senderKey
     if ns.Logger then
         ns.Logger:Debug("RX", string.format("%s from %s (%s)", msgType, senderKey, tostring(channel or "?")))
     end
@@ -147,23 +187,40 @@ function Router:Send(msgType, data, opts)
         ns.Logger:Debug("TX", string.format("%s (%d frame(s)) -> %s", msgType, #frames, channel))
     end
 
+    local function SendOneFrame(frame, chunkIdx, allowRetry)
+        self:EnsurePrefix()
+        local ok, sendErr = ns.Platform.Chat:SendAddonMessage(ns.Framer.PREFIX, frame, channel, opts.target)
+        if ok then
+            self.stats.sent = (self.stats.sent or 0) + 1
+            return true, nil, false
+        end
+        self.stats.refused = (self.stats.refused or 0) + 1
+        self.stats.lastError = tostring(sendErr)
+        if ns.Logger then
+            ns.Logger:Warn(string.format("Send '%s' chunk %d failed (%s): %s", msgType, chunkIdx, channel, tostring(sendErr)))
+        end
+        local isThrottle = (sendErr == "addon_throttle" or sendErr == "channel_throttle")
+        if allowRetry and isThrottle and ns.Platform and ns.Platform.Time then
+            self.stats.retried = (self.stats.retried or 0) + 1
+            ns.Platform.Time:After(1.1, function()
+                SendOneFrame(frame, chunkIdx, false)
+            end)
+            return false, sendErr, true
+        end
+        return false, sendErr, false
+    end
+
     for i = 1, #frames do
         local frame = frames[i]
         local delay = (i - 1) * ns.Framer.STAGGER_SECONDS
         if delay == 0 or not (ns.Platform and ns.Platform.Time) then
-            local ok, sendErr = ns.Platform.Chat:SendAddonMessage(ns.Framer.PREFIX, frame, channel, opts.target)
-            if not ok then
-                if ns.Logger then
-                    ns.Logger:Warn(string.format("Send '%s' failed (%s): %s", msgType, channel, tostring(sendErr)))
-                end
+            local ok, sendErr, retrying = SendOneFrame(frame, i, true)
+            if not ok and not retrying then
                 return false, sendErr
             end
         else
             ns.Platform.Time:After(delay, function()
-                local ok, sendErr = ns.Platform.Chat:SendAddonMessage(ns.Framer.PREFIX, frame, channel, opts.target)
-                if not ok and ns.Logger then
-                    ns.Logger:Warn(string.format("Send '%s' chunk %d failed (%s): %s", msgType, i, channel, tostring(sendErr)))
-                end
+                SendOneFrame(frame, i, true)
             end)
         end
     end
