@@ -32,7 +32,9 @@ function SlashCommands:Handle(raw)
     elseif cmd == "plan" then
         if ns.SyncService then ns.SyncService:PushPlan(false) end
     elseif cmd == "wp" or cmd == "waypoint" then
-        if ns.SyncService then ns.SyncService:PushWaypoint(false) end
+        if ns.SyncService then ns.SyncService:PushWaypoint(false, false, true) end
+    elseif cmd == "here" or cmd == "ping" then
+        if ns.SyncService then ns.SyncService:PingHere(false) end
     elseif cmd == "map" then
         ns.Store:Patch("ui", { drawerOpen = true, drawerTab = "map" })
         if ns.HubView then ns.HubView:Show() end

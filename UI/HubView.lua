@@ -179,9 +179,37 @@ function HubView:EnsureFrame()
     T:Text(ftrText, "muted")
     f.footerText = ftrText
 
+    -- Quick Sync Bar (always visible in both Guided and Tactical modes)
+    local quickBar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    quickBar:SetPoint("TOPLEFT", roster, "BOTTOMLEFT", 0, -6)
+    quickBar:SetPoint("TOPRIGHT", roster, "BOTTOMRIGHT", 0, -6)
+    quickBar:SetHeight(32)
+    K:ApplyCard(quickBar, false)
+    f.quickBar = quickBar
+
+    local qSyncWP = K:CreateButton(quickBar, { text = L.BTN_SYNC_WP, variant = "primary", width = 116, height = 22 })
+    qSyncWP:SetPoint("LEFT", quickBar, "LEFT", 8, 0)
+    f.qSyncWP = qSyncWP
+
+    local qSyncPlan = K:CreateButton(quickBar, { text = L.BTN_SYNC_PLAN, width = 90, height = 22 })
+    qSyncPlan:SetPoint("LEFT", qSyncWP, "RIGHT", 6, 0)
+    f.qSyncPlan = qSyncPlan
+
+    local qSyncAll = K:CreateButton(quickBar, { text = L.BTN_SYNC_ALL, width = 82, height = 22 })
+    qSyncAll:SetPoint("LEFT", qSyncPlan, "RIGHT", 6, 0)
+    f.qSyncAll = qSyncAll
+
+    local qHint = quickBar:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    qHint:SetPoint("LEFT", qSyncAll, "RIGHT", 10, 0)
+    qHint:SetPoint("RIGHT", quickBar, "RIGHT", -8, 0)
+    qHint:SetJustifyH("RIGHT")
+    qHint:SetWordWrap(false)
+    T:Text(qHint, "muted")
+    f.qHint = qHint
+
     -- Main Body Container
     local body = CreateFrame("Frame", nil, f)
-    body:SetPoint("TOPLEFT", roster, "BOTTOMLEFT", 0, -8)
+    body:SetPoint("TOPLEFT", quickBar, "BOTTOMLEFT", 0, -8)
     body:SetPoint("BOTTOMRIGHT", ftr, "TOPRIGHT", -10, 8)
     f.body = body
 
@@ -888,6 +916,38 @@ function HubView:Render()
 
     f:Show()
     self:RenderRoster(f, sess, ui)
+
+    -- Update always-visible Quick Sync Bar
+    local inParty = sess.inParty == true
+    local isLeader = sess.isLeader == true
+    if not inParty then
+        f.qSyncWP:SetLabelText(L.BTN_TEST_LOOPBACK)
+        f.qSyncWP:SetScript("OnClick", function() ns.SyncService:RunLoopbackTest() end)
+        f.qSyncPlan:SetLabelText(L.BTN_PING_HERE)
+        f.qSyncPlan:SetScript("OnClick", function() ns.SyncService:PingHere(true) end)
+        f.qSyncPlan:Show()
+        f.qSyncAll:Hide()
+        f.qHint:SetText("Solo — test mode")
+    elseif isLeader then
+        f.qSyncWP:SetLabelText(L.BTN_SYNC_WP)
+        f.qSyncWP:SetScript("OnClick", function() ns.SyncService:PushWaypoint(false, false, true) end)
+        f.qSyncPlan:SetLabelText(L.BTN_SYNC_PLAN)
+        f.qSyncPlan:SetScript("OnClick", function() ns.SyncService:PushPlan(false, false) end)
+        f.qSyncPlan:Show()
+        f.qSyncAll:SetLabelText(L.BTN_SYNC_ALL)
+        f.qSyncAll:SetScript("OnClick", function() ns.SyncService:PushAll(false) end)
+        f.qSyncAll:Show()
+        local localWP = localState.waypoint
+        f.qHint:SetText(localWP and localWP.title or L.TIP_NO_WP)
+    else
+        f.qSyncWP:SetLabelText(L.BTN_REQUEST_SYNC)
+        f.qSyncWP:SetScript("OnClick", function() ns.SyncService:RequestSync(false) end)
+        f.qSyncPlan:SetLabelText(L.BTN_COPY_LEADER_WP)
+        f.qSyncPlan:SetScript("OnClick", function() ns.SyncService:CopyLeaderWaypoint() end)
+        f.qSyncPlan:Show()
+        f.qSyncAll:Hide()
+        f.qHint:SetText("Member — sync from leader")
+    end
     if isGuided then
         f.guidedPane:Show()
         f.tacticalPane:Hide()

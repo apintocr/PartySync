@@ -52,18 +52,60 @@ function SyncService:PushPlan(loopback, quiet)
     return true, captured.name
 end
 
-function SyncService:PushWaypoint(loopback, quiet)
+function SyncService:PushWaypoint(loopback, quiet, allowPlayerPos)
     local wpCap = ns.ProviderRegistry:GetCapability("waypoint")
-    if not wpCap or type(wpCap.Capture) ~= "function" then
-        if not quiet then ns.Logger:Warn(ns.L.CHAT_NO_WP) end
-        return false, "no_wp_provider"
+    local wp, capErr
+    if wpCap and type(wpCap.Capture) == "function" then
+        wp, capErr = wpCap:Capture()
     end
-    local wp, capErr = wpCap:Capture()
+    if (not wp or ((wp.mapID or 0) == 0 and (wp.questID or 0) == 0))
+        and allowPlayerPos ~= false
+        and ns.Platform and ns.Platform.Map and type(ns.Platform.Map.GetPlayerPosition) == "function" then
+        local pos = ns.Platform.Map:GetPlayerPosition()
+        if pos and (pos.mapID or 0) > 0 then
+            local me = (ns.Platform.Group and ns.Platform.Group:PlayerName()) or ns.L.YOU
+            pos.title = string.format(ns.L.WP_COME_TO, me, pos.title or "")
+            wp = pos
+        end
+    end
     if not wp or ((wp.mapID or 0) == 0 and (wp.questID or 0) == 0) then
         if not quiet then ns.Logger:Warn(ns.L.CHAT_NO_WP) end
         return false, capErr or "no_active_waypoint"
     end
     return self:PushWaypointQueue({ wp }, wp.title or "", loopback, quiet)
+end
+
+function SyncService:PingHere(loopback)
+    if not (ns.Platform and ns.Platform.Map and type(ns.Platform.Map.GetPlayerPosition) == "function") then
+        ns.Logger:Warn(ns.L.CHAT_NO_WP)
+        return false, "no_map_api"
+    end
+    local pos = ns.Platform.Map:GetPlayerPosition()
+    if not pos or (pos.mapID or 0) <= 0 then
+        ns.Logger:Warn(ns.L.CHAT_NO_WP)
+        return false, "no_position"
+    end
+    local me = (ns.Platform.Group and ns.Platform.Group:PlayerName()) or ns.L.YOU
+    pos.title = string.format(ns.L.WP_COME_TO, me, pos.title or "")
+    return self:PushWaypointQueue({ pos }, pos.title, loopback, false)
+end
+
+function SyncService:CopyLeaderWaypoint()
+    local wp = ns.SessionService and ns.SessionService:GetLeaderWaypoint() or nil
+    if not wp or (wp.mapID or 0) <= 0 then
+        return self:RequestSync(false)
+    end
+    local wpCap = ns.ProviderRegistry:GetCapability("waypoint")
+    if not wpCap or type(wpCap.Apply) ~= "function" then
+        return false, "no_wp_provider"
+    end
+    local ok, label = wpCap:Apply(wp)
+    if ok then
+        ns.Logger:Info(string.format(ns.L.CHAT_SYNC_APPLIED_WP, tostring(label or wp.title or "Waypoint")), false)
+    else
+        ns.Logger:Warn(string.format(ns.L.CHAT_SYNC_WP_FAILED, tostring(label or "unknown")))
+    end
+    return ok, label
 end
 
 function SyncService:PushWaypointQueue(stops, title, loopback, quiet)

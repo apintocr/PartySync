@@ -29,6 +29,18 @@ function MinimapButton:OpenMenu(owner)
         root:CreateButton(isLeader and L.MENU_SYNC_LEADER or L.MENU_SYNC_MEMBER, function()
             if ns.SyncService then ns.SyncService:ActionForRole() end
         end)
+        if isLeader then
+            root:CreateButton(L.MENU_SYNC_WP, function()
+                if ns.SyncService then ns.SyncService:PushWaypoint(false, false, true) end
+            end)
+            root:CreateButton(L.MENU_SYNC_PLAN, function()
+                if ns.SyncService then ns.SyncService:PushPlan(false, false) end
+            end)
+        elseif ns.Platform.Group:IsInParty() then
+            root:CreateButton(L.MENU_COPY_WP, function()
+                if ns.SyncService then ns.SyncService:CopyLeaderWaypoint() end
+            end)
+        end
         root:CreateButton((curMode == "guided") and L.MENU_MODE_TACTICAL or L.MENU_MODE_GUIDED, function()
             local nextMode = (curMode == "guided") and "tactical" or "guided"
             ns.Store:Patch("ui", { mode = nextMode })

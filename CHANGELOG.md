@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.2 (2026-12-26)
+- **Fixed live party messaging (`V2` wire format):** Switched `Net/Framer.lua` delimiter from `|` to `^` (`V2^<id>^<idx>/<total>^<type>^<payload>`) and escaped `|` / `^` inside `Net/Codec.lua`. Previously, `V1|1|1/1|HELLO|` contained `|H` (WoW chat hyperlink escape), causing the server to silently drop or reject party addon messages.
+- **Added always-visible Quick Sync Bar:** Added a compact button strip directly under the Party Roster Strip (visible in both Guided & Tactical modes) with simple 1-click **Sync Waypoint**, **Sync Plan**, and **Sync All** (Leader) / **Request Sync** and **Copy Leader WP** (Member) / **Test Loopback** and **Ping My Pos** (Solo).
+- **Player-position waypoint fallback:** `SyncService:PushWaypoint()` falls back to the player's current map coordinates (`C_Map.GetBestMapForUnit("player")`) when no Queston/user waypoint is set, plus new `/ps here` command.
+- **Improved TX failure logging:** `Net/Router.lua` now logs warnings on failed or throttled `SendAddonMessage` calls.
+- Added wire-format regression assertions ensuring zero raw `|` characters ever appear in any transmitted frame.
+
 ## v1.0.1 (2026-12-26)
 - **Fixed `Bindings.xml` duplicate header warning:** Keep `header="PARTYSYNC"` on the first `<Binding>` only and define global `BINDING_HEADER_PARTYSYNC` / `BINDING_NAME_PARTYSYNC_*` labels in `Locales/enUS.lua`.
 - **Fixed combat `ADDON_ACTION_BLOCKED` hazard:** Removed `EnableKeyboard(true)` (letting `UISpecialFrames` handle `Escape` natively) and guarded `SetPropagateKeyboardInput` with `not InCombatLockdown()` inside `UI/Kit.lua`.

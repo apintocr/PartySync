@@ -45,6 +45,7 @@ function Codec:EscapeField(str, maxBytes)
     s = s:gsub(";", "\\s")
     s = s:gsub(",", "\\c")
     s = s:gsub("|", "\\p")
+    s = s:gsub("%^", "\\a")
     return s
 end
 
@@ -56,6 +57,7 @@ function Codec:UnescapeField(str)
         if ch == "s" then return ";" end
         if ch == "c" then return "," end
         if ch == "p" then return "|" end
+        if ch == "a" then return "^" end
         if ch == "\\" then return "\\" end
         return ch
     end)

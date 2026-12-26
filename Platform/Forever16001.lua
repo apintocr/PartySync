@@ -592,6 +592,29 @@ function Platform.Map:GetUnitPosition(mapID, unit)
     return x, y
 end
 
+function Platform.Map:GetPlayerPosition()
+    if not (C_Map and type(C_Map.GetBestMapForUnit) == "function") then
+        return nil
+    end
+    local okM, mapID = pcall(C_Map.GetBestMapForUnit, "player")
+    mapID = okM and tonumber(mapID) or nil
+    if not mapID or mapID <= 0 then
+        return nil
+    end
+    mapID = math.floor(mapID)
+    local x, y = self:GetUnitPosition(mapID, "player")
+    if not x or not y then
+        return nil
+    end
+    return {
+        questID = 0,
+        mapID = mapID,
+        x = x,
+        y = y,
+        title = self:GetMapName(mapID),
+    }
+end
+
 ----------------------------------------------------------------------------
 -- Portrait (Forever 16001 uses SetPortraitTexture, never SetPortraitToTexture)
 ----------------------------------------------------------------------------

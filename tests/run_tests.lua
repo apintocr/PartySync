@@ -90,6 +90,7 @@ do
     Assert(#frames >= 3, "Framer splits 700-byte payload into >= 3 chunks")
     for i, f in ipairs(frames) do
         Assert(#f <= 255, "Frame " .. i .. " respects <= 255 byte limit")
+        Assert(not f:find("|", 1, true), "Frame " .. i .. " contains no raw '|' chat escape char")
     end
 
     local r = ns.Framer:NewReassembler(20)
@@ -107,7 +108,7 @@ do
     -- TTL expiry test
     r:Push("Bob", frames[1], 10)
     AssertEq(r:PendingCount(), 1, "Bob pending chunk recorded")
-    r:Push("Carol", "V1|99|1/1|HELLO_REQ|", 50) -- now=50 > 10+20
+    r:Push("Carol", "V2^99^1/1^HELLO_REQ^", 50) -- now=50 > 10+20
     AssertEq(r:PendingCount(), 0, "Stale chunk pruned after TTL")
 
     -- Malformed frame
@@ -135,6 +136,12 @@ do
     for _, c in ipairs(cases) do
         local enc, eErr = ns.Codec:Encode(c[1], c[2])
         Assert(enc ~= nil and eErr == nil, "Codec Encode " .. c[1])
+        Assert(not enc:find("|", 1, true), "Codec Encode " .. c[1] .. " emits zero raw '|' chars")
+        local packed, pErr = ns.Framer:Pack(1, c[1], enc)
+        Assert(packed ~= nil and pErr == nil, "Framer Pack " .. c[1])
+        for fi, frm in ipairs(packed) do
+            Assert(not frm:find("|", 1, true), "Wire frame " .. c[1] .. "#" .. fi .. " has zero raw '|' chars")
+        end
         local dec, dErr = ns.Codec:Decode(c[1], enc)
         Assert(type(dec) == "table" and dErr == nil, "Codec Decode " .. c[1])
         if c[1] == "PLAN_STATE" then

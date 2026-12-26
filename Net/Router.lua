@@ -153,11 +153,17 @@ function Router:Send(msgType, data, opts)
         if delay == 0 or not (ns.Platform and ns.Platform.Time) then
             local ok, sendErr = ns.Platform.Chat:SendAddonMessage(ns.Framer.PREFIX, frame, channel, opts.target)
             if not ok then
+                if ns.Logger then
+                    ns.Logger:Warn(string.format("Send '%s' failed (%s): %s", msgType, channel, tostring(sendErr)))
+                end
                 return false, sendErr
             end
         else
             ns.Platform.Time:After(delay, function()
-                ns.Platform.Chat:SendAddonMessage(ns.Framer.PREFIX, frame, channel, opts.target)
+                local ok, sendErr = ns.Platform.Chat:SendAddonMessage(ns.Framer.PREFIX, frame, channel, opts.target)
+                if not ok and ns.Logger then
+                    ns.Logger:Warn(string.format("Send '%s' chunk %d failed (%s): %s", msgType, i, channel, tostring(sendErr)))
+                end
             end)
         end
     end

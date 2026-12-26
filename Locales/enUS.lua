@@ -194,10 +194,23 @@ local L = {
     MENU_OPEN_HUB = "Open PartySync Hub",
     MENU_SYNC_LEADER = "Sync Party Now",
     MENU_SYNC_MEMBER = "Request Sync from Leader",
+    MENU_SYNC_WP = "Sync Current Waypoint",
+    MENU_SYNC_PLAN = "Sync Current Plan",
+    MENU_COPY_WP = "Copy Leader Waypoint",
     MENU_MODE_GUIDED = "Switch to Guided Mode",
     MENU_MODE_TACTICAL = "Switch to Tactical Mode",
     MENU_TEST = "Run Solo Loopback Test",
     MENU_SETTINGS = "Open Settings",
+
+    -- Quick Sync Bar
+    BTN_SYNC_WP = "Sync Waypoint",
+    BTN_SYNC_PLAN = "Sync Plan",
+    BTN_SYNC_ALL = "Sync All",
+    BTN_REQUEST_SYNC = "Request Sync",
+    BTN_COPY_LEADER_WP = "Copy Leader WP",
+    BTN_TEST_LOOPBACK = "Test Loopback",
+    BTN_PING_HERE = "Ping My Pos",
+    WP_COME_TO = "Come to %s (%s)",
 
     -- Blizzard Settings
     OPT_ENABLED = "Enable PartySync",

@@ -2,10 +2,13 @@ local _, ns = ...
 
 -- Pure-Lua Universal Wire Framer.
 -- Splits arbitrarily large typed payloads into <= 255 byte frames with TTL reassembly.
--- Envelope format: V1|<msgId>|<idx>/<total>|<msgType>|<chunk>
+-- Uses '^' as the frame delimiter (NEVER '|', which is WoW's chat escape character
+-- and causes sequences like '|H' in 'V1|1|1/1|HELLO|' to be dropped by the server).
+-- Envelope format: V2^<msgId>^<idx>/<total>^<msgType>^<chunk>
 local Framer = {
     PREFIX = "PartySync1",
-    VERSION = "V1",
+    VERSION = "V2",
+    DELIM = "^",
     MAX_BYTES = 255,
     DEFAULT_TTL = 20,
     STAGGER_SECONDS = 0.05,
@@ -19,12 +22,18 @@ function Framer:Pack(msgId, msgType, payload)
     end
     id = math.floor(id)
 
-    if type(msgType) ~= "string" or msgType == "" or msgType:find("|", 1, true) then
+    if type(msgType) ~= "string" or msgType == ""
+        or msgType:find("^", 1, true)
+        or msgType:find("|", 1, true) then
         return nil, "invalid_msg_type"
     end
 
     local body = tostring(payload or "")
-    local headerProbe = string.format("%s|%d|999/999|%s|", self.VERSION, id, msgType)
+    if body:find("|", 1, true) then
+        return nil, "illegal_pipe_char"
+    end
+
+    local headerProbe = string.format("%s^%d^999/999^%s^", self.VERSION, id, msgType)
     local maxChunk = self.MAX_BYTES - #headerProbe
     if maxChunk < 16 then
         return nil, "header_too_large"
@@ -37,14 +46,14 @@ function Framer:Pack(msgId, msgType, payload)
 
     local frames = {}
     if #body == 0 then
-        frames[1] = string.format("%s|%d|1/1|%s|", self.VERSION, id, msgType)
+        frames[1] = string.format("%s^%d^1/1^%s^", self.VERSION, id, msgType)
         return frames, nil
     end
 
     for idx = 1, total do
         local startPos = ((idx - 1) * maxChunk) + 1
         local slice = body:sub(startPos, startPos + maxChunk - 1)
-        local frame = string.format("%s|%d|%d/%d|%s|%s", self.VERSION, id, idx, total, msgType, slice)
+        local frame = string.format("%s^%d^%d/%d^%s^%s", self.VERSION, id, idx, total, msgType, slice)
         if #frame > self.MAX_BYTES then
             return nil, "frame_overflow"
         end
@@ -57,7 +66,7 @@ function Framer:ParseHeader(raw)
     if type(raw) ~= "string" or raw == "" then
         return nil, "empty_frame"
     end
-    local ver, idStr, idxStr, totalStr, msgType, chunk = raw:match("^(V%d+)|(%d+)|(%d+)/(%d+)|([^|]+)|(.*)$")
+    local ver, idStr, idxStr, totalStr, msgType, chunk = raw:match("^(V%d+)%^(%d+)%^(%d+)/(%d+)%^([^%^]+)%^(.*)$")
     if not ver then
         return nil, "malformed_frame"
     end
