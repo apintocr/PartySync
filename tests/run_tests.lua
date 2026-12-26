@@ -446,7 +446,7 @@ do
 
     local charState = { chosen = "zone:1424", following = false }
     local syncFollowCalls = 0
-    local prepareDungeonArg = nil
+    local prepareDungeonArg
     local focusCalls = 0
 
     local mockPlanner = {
