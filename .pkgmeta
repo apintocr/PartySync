@@ -1,0 +1,19 @@
+package-as: PartySync
+enable-nolib-creation: no
+license-output: LICENSE
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - .git
+  - .github
+  - .gitignore
+  - .gitattributes
+  - .luacheckrc
+  - AGENTS.md
+  - README.md
+  - docs
+  - tests
+  - tools

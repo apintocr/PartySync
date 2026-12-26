@@ -1,0 +1,275 @@
+-- Pure Lua 5.1 Unit Test Suite for PartySync for Queston.
+-- Run with: lua5.1 tests/run_tests.lua
+
+local passed = 0
+local failed = 0
+
+local function Assert(cond, msg)
+    if cond then
+        passed = passed + 1
+    else
+        failed = failed + 1
+        print("FAIL: " .. tostring(msg))
+    end
+end
+
+local function AssertEq(actual, expected, msg)
+    Assert(actual == expected, string.format("%s (expected %s, got %s)", tostring(msg), tostring(expected), tostring(actual)))
+end
+
+-- Minimal namespace loader
+local ns = {}
+local function LoadModule(path)
+    local chunk, err = loadfile(path)
+    if not chunk then
+        error("Failed to load " .. path .. ": " .. tostring(err))
+    end
+    chunk("PartySync", ns)
+end
+
+-- Load pure-Lua modules & services
+LoadModule("Locales/enUS.lua")
+LoadModule("Framework/Logger.lua")
+LoadModule("Framework/EventBus.lua")
+LoadModule("Framework/Schema.lua")
+LoadModule("Framework/Store.lua")
+LoadModule("Framework/Scheduler.lua")
+LoadModule("Framework/Kernel.lua")
+LoadModule("Net/Framer.lua")
+LoadModule("Net/Codec.lua")
+LoadModule("Providers/Registry.lua")
+
+-- Suite 1: Schema validation & SafeDimension
+do
+    local db = ns.Schema:SanitizeDB({
+        enabled = false,
+        minimapAngle = 410,
+        hubWidth = 200,      -- below min 640
+        hubHeight = 2500,    -- above max 880
+        guidedWidth = 520,   -- must NOT be wrapped % 360 to 160!
+        mode = "invalid",
+    })
+    AssertEq(db.enabled, false, "Schema preserves explicit false boolean")
+    AssertEq(db.minimapAngle, 50, "Schema wraps minimapAngle mod 360")
+    AssertEq(db.hubWidth, 640, "Schema clamps hubWidth to min")
+    AssertEq(db.hubHeight, 880, "Schema clamps hubHeight to max")
+    AssertEq(db.guidedWidth, 520, "Schema never angle-wraps dimensions")
+    AssertEq(db.mode, "tactical", "Schema falls back on invalid enum")
+end
+
+-- Suite 2: EventBus coalescing & Store subscriptions
+do
+    local deferQueue = {}
+    ns.EventBus:SetDefer(function(fn) deferQueue[#deferQueue + 1] = fn end)
+    local calls = 0
+    local lastVal = nil
+    ns.Store:Subscribe("ui", "test_owner", function(val)
+        calls = calls + 1
+        lastVal = val.mode
+    end)
+    ns.Store:Patch("ui", { mode = "guided" })
+    ns.Store:Patch("ui", { mode = "tactical" })
+    ns.Store:Patch("ui", { mode = "guided" })
+    AssertEq(calls, 0, "Coalesced Store notifications do not fire synchronously")
+    while #deferQueue > 0 do
+        table.remove(deferQueue, 1)()
+    end
+    AssertEq(calls, 1, "Three rapid Store patches coalesce into 1 notification")
+    AssertEq(lastVal, "guided", "Coalesced Store delivers latest value")
+    ns.EventBus:UnsubscribeOwner("test_owner")
+    ns.Store:Patch("ui", { mode = "tactical" })
+    while #deferQueue > 0 do table.remove(deferQueue, 1)() end
+    AssertEq(calls, 1, "UnsubscribeOwner prevents further callbacks")
+end
+
+-- Suite 3: Framer chunking, out-of-order reassembly & TTL pruning
+do
+    local big = string.rep("ABCDEFGHIJ0123456789", 35) -- 700 bytes
+    local frames, err = ns.Framer:Pack(42, "SYNC_PLAN", big)
+    Assert(frames ~= nil and err == nil, "Framer packs large payload")
+    Assert(#frames >= 3, "Framer splits 700-byte payload into >= 3 chunks")
+    for i, f in ipairs(frames) do
+        Assert(#f <= 255, "Frame " .. i .. " respects <= 255 byte limit")
+    end
+
+    local r = ns.Framer:NewReassembler(20)
+    -- Push out of order: last, first, middle
+    local t1, p1 = r:Push("Alice", frames[#frames], 100)
+    Assert(t1 == nil and p1 == nil, "Reassembler waits for remaining chunks")
+    for i = 1, #frames - 2 do
+        r:Push("Alice", frames[i], 101)
+    end
+    local tFinal, pFinal, eFinal = r:Push("Alice", frames[#frames - 1], 102)
+    AssertEq(eFinal, nil, "Reassembler finishes without error")
+    AssertEq(tFinal, "SYNC_PLAN", "Reassembler preserves message type")
+    AssertEq(pFinal, big, "Reassembler reconstructs exact payload out of order")
+
+    -- TTL expiry test
+    r:Push("Bob", frames[1], 10)
+    AssertEq(r:PendingCount(), 1, "Bob pending chunk recorded")
+    r:Push("Carol", "V1|99|1/1|HELLO_REQ|", 50) -- now=50 > 10+20
+    AssertEq(r:PendingCount(), 0, "Stale chunk pruned after TTL")
+
+    -- Malformed frame
+    local mType, _, mErr = r:Push("Eve", "GARBAGE", 60)
+    Assert(mType == nil and mErr ~= nil, "Malformed frame rejected")
+end
+
+-- Suite 4: Codec round-trips for all 13 message types + escaping + UTF-8 truncation
+do
+    local cases = {
+        { "HELLO_REQ", {} },
+        { "QLOG_REQ", {} },
+        { "HELLO", { ver = "1.0.0", caps = "plan,waypoint", planProvider = "queston", planSig = "zone:1431" } },
+        { "PLAN_STATE", { provider = "queston", sig = "zone:1431", stop = "4/11", title = "Duskwood; Chains, Pt|1", isCatchUp = true } },
+        { "MEMBER_WP", { questID = 66, mapID = 1431, x = 0.2345, y = 0.3512, title = "Raven Hill" } },
+        { "SYNC_REQ", { wantPlan = true, wantWP = false } },
+        { "SYNC_PLAN", { seq = 7, provider = "queston", format = "qr1", fallbackTitle = "Stalvan", code = "R|1|zone:1431|QR1:abc;def" } },
+        { "SYNC_WP", { seq = 8, title = "Catch-Up", stops = { { questID = 66, mapID = 1431, x = 0.23, y = 0.35, title = "Pick up, A; B" } } } },
+        { "SYNC_ACK", { seq = 7, status = "ok", detail = "Duskwood Chains" } },
+        { "QLOG_DATA", { ids = { 65, 66, 226 } } },
+        { "CHAIN_QUERY", { ids = { 1, 2, 3 } } },
+        { "CHAIN_REPLY", { ids = { 1, 2 } } },
+        { "SHARE_REQ", { questID = 228 } },
+    }
+    for _, c in ipairs(cases) do
+        local enc, eErr = ns.Codec:Encode(c[1], c[2])
+        Assert(enc ~= nil and eErr == nil, "Codec Encode " .. c[1])
+        local dec, dErr = ns.Codec:Decode(c[1], enc)
+        Assert(type(dec) == "table" and dErr == nil, "Codec Decode " .. c[1])
+        if c[1] == "PLAN_STATE" then
+            AssertEq(dec.title, "Duskwood; Chains, Pt|1", "Codec escapes/unescapes delimiters in title")
+            AssertEq(dec.isCatchUp, true, "Codec preserves isCatchUp flag")
+        elseif c[1] == "SYNC_PLAN" then
+            AssertEq(dec.code, c[2].code, "Codec preserves plan code with semicolons")
+        elseif c[1] == "QLOG_DATA" then
+            AssertEq(#dec.ids, 3, "Codec decodes ID list")
+        elseif c[1] == "SHARE_REQ" then
+            AssertEq(dec.questID, 228, "Codec decodes SHARE_REQ questID")
+        end
+    end
+    local utf8 = ns.Codec:TruncateUTF8("Café", 4) -- 'é' is 2 bytes (bytes 4-5)
+    AssertEq(utf8, "Caf", "TruncateUTF8 does not split multi-byte sequence")
+end
+
+-- Suite 5: ProviderRegistry priority & capability fallback
+do
+    ns.ProviderRegistry:Reset()
+    local attachCount, detachCount = 0, 0
+    local highAvail = true
+    ns.ProviderRegistry:Register({
+        id = "native",
+        displayName = "Native Fallback",
+        priority = 10,
+        IsAvailable = function() return true end,
+        capabilities = { waypoint = { kind = "native_wp" } },
+    })
+    ns.ProviderRegistry:Register({
+        id = "mock_q",
+        displayName = "Mock Queston",
+        priority = 100,
+        IsAvailable = function() return highAvail end,
+        OnAttach = function() attachCount = attachCount + 1 end,
+        OnDetach = function() detachCount = detachCount + 1 end,
+        capabilities = { plan = { kind = "q_plan" }, waypoint = { kind = "q_wp" } },
+    })
+
+    local wpCap, wpProv = ns.ProviderRegistry:GetCapability("waypoint")
+    AssertEq(wpProv.id, "mock_q", "Registry picks higher-priority provider")
+    AssertEq(wpCap.kind, "q_wp", "Registry returns winning capability driver")
+
+    highAvail = false
+    local fbCap, fbProv = ns.ProviderRegistry:GetCapability("waypoint")
+    AssertEq(fbProv.id, "native", "Registry gracefully falls back when primary unavailable")
+    AssertEq(fbCap.kind, "native_wp", "Fallback waypoint driver returned")
+    AssertEq(ns.ProviderRegistry:GetCapability("plan"), nil, "Missing capability returns nil safely")
+
+    ns.Kernel.active = true
+    highAvail = true
+    ns.ProviderRegistry:Refresh()
+    AssertEq(attachCount, 1, "Registry calls OnAttach on wake/availability")
+    highAvail = false
+    ns.ProviderRegistry:Refresh()
+    AssertEq(detachCount, 1, "Registry calls OnDetach when unavailable")
+    ns.Kernel.active = false
+end
+
+-- Suite 6: QuestDiffService & ChainService DAG analysis
+do
+    -- Inject deterministic mock Platform & Provider
+    ns.Platform = {
+        Time = { Now = function() return 100 end, After = function(_, fn) fn() end },
+        Combat = { InLockdown = function() return false end },
+        Group = {
+            IsInParty = function() return true end,
+            IsLeader = function() return true end,
+            PlayerName = function() return "Anteryus" end,
+            ShortName = function(_, s) return s end,
+            GetUnitClass = function() return "PALADIN" end,
+            GetClassRGB = function() return 1, 0.5, 0.7 end,
+            GetPartyUnits = function()
+                return { { unit = "party1", name = "Lyra", classToken = "MAGE", isLeader = false } }
+            end,
+        },
+        QuestLog = {
+            GetMyQuests = function()
+                return {
+                    { questID = 66, title = "Stalvan Pt 3", complete = false, pushable = true },
+                    { questID = 200, title = "Embalmer Pt 2", complete = false, pushable = false },
+                }, {
+                    [66] = { questID = 66, title = "Stalvan Pt 3", complete = false, pushable = true },
+                    [200] = { questID = 200, title = "Embalmer Pt 2", complete = false, pushable = false },
+                }
+            end,
+            GetTitle = function(_, qid)
+                local names = { [64] = "Stalvan Pt 1", [65] = "Stalvan Pt 2", [66] = "Stalvan Pt 3", [199] = "Embalmer Pt 1", [200] = "Embalmer Pt 2" }
+                return names[qid] or ""
+            end,
+            IsCompleted = function(_, qid) return qid == 64 or qid == 65 end,
+            IsUnitOnQuest = function() return false end,
+        },
+    }
+    ns.Router = { Send = function() return true end, RegisterHandler = function() end, UnregisterOwner = function() end }
+
+    ns.ProviderRegistry:Reset()
+    ns.ProviderRegistry:Register({
+        id = "mock_chains",
+        displayName = "Mock Queston",
+        priority = 100,
+        IsAvailable = function() return true end,
+        capabilities = {
+            chains = {
+                GetOrderedPrerequisites = function(_, qid)
+                    if qid == 66 then return { chainTitle = "Legend of Stalvan", steps = { 64, 65 } } end
+                    if qid == 200 then return { chainTitle = "Embalmer", steps = { 199 } } end
+                    return nil
+                end,
+                GetStarterPoint = function(_, qid)
+                    return { questID = qid, mapID = 1431, x = 0.73, y = 0.46, giver = "Clerk", zone = "Duskwood", title = "Q" .. qid }
+                end,
+                IsQuestCompleted = function(_, qid) return qid == 64 or qid == 65 end,
+            },
+        },
+    })
+
+    LoadModule("Services/QuestDiffService.lua")
+    LoadModule("Services/ChainService.lua")
+
+    ns.QuestDiffService.remoteLogs = { Lyra = { [64] = true } }
+    local diff = ns.QuestDiffService:ComputeDiff()
+    AssertEq(#diff.missingFromParty, 2, "Diff detects 2 quests missing from Lyra")
+    AssertEq(#diff.missingFromMe, 1, "Diff detects 1 quest Lyra has that I lack")
+
+    -- Stalvan: Anteryus done 64+65, in log 66; Lyra only has 64 -> catchup (missing 65)
+    -- Embalmer: nobody has/done 199 -> everyone missing
+    local chains = ns.ChainService:Analyze(true)
+    AssertEq(#chains, 2, "ChainService detects both chains")
+    AssertEq(chains[1].mode, "catchup", "Catch-up chain ranked first")
+    AssertEq(chains[1].chainTitle, "Legend of Stalvan", "Stalvan is catch-up")
+    AssertEq(chains[2].mode, "everyone", "Everyone-missing chain ranked second")
+end
+
+print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
+if failed > 0 then
+    os.exit(1)
+end

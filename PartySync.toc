@@ -1,0 +1,64 @@
+## Interface: 16001
+## Title: PartySync for Queston
+## Notes: Modular, provider-agnostic co-op party quest, chain, plan, and waypoint sync companion for WoW: Forever (Queston Forever SDK + Native Fallback).
+## Author: apintocr
+## Version: 1.0.0
+## Category: Quests & Leveling
+## OptionalDeps: QuestonForever
+## SavedVariables: PartySyncDB
+## IconTexture: Interface\AddOns\PartySync\Media\Icon
+## AddonCompartmentFunc: PartySync_OnAddonCompartmentClick
+
+# Localization
+Locales\enUS.lua
+
+# Platform Layer (WoW: Forever 16001)
+Platform\Forever16001.lua
+
+# Micro-Framework
+Framework\Logger.lua
+Framework\EventBus.lua
+Framework\Schema.lua
+Framework\Store.lua
+Framework\Scheduler.lua
+Framework\Kernel.lua
+
+# Pure-Lua Universal Networking Engine
+Net\Framer.lua
+Net\Codec.lua
+Net\Router.lua
+
+# Capability-Driven Provider Abstraction Layer
+Providers\Registry.lua
+Providers\NativeFallback.lua
+Providers\Queston\Bridge.lua
+Providers\Queston\PlanDriver.lua
+Providers\Queston\WaypointDriver.lua
+Providers\Queston\ChainDriver.lua
+Providers\Queston\UIHookDriver.lua
+
+# Core Provider-Agnostic Co-op Services
+Services\SessionService.lua
+Services\SyncService.lua
+Services\QuestDiffService.lua
+Services\ChainService.lua
+
+# Composable UI Kit & Views
+UI\Tokens.lua
+UI\Kit.lua
+UI\MapWidget.lua
+UI\InspectorDrawer.lua
+UI\HubView.lua
+UI\MinimapButton.lua
+UI\SettingsPanel.lua
+UI\SlashCommands.lua
+
+# Optional Modular Plugins
+Plugins\QuestonHook.lua
+Plugins\AmbientDock.lua
+Plugins\TrackerBadges.lua
+Plugins\HoldUp.lua
+Plugins\AutoSync.lua
+
+# Entry Point
+Bootstrap.lua
