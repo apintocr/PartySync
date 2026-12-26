@@ -271,6 +271,7 @@ end
 
 -- Suite 7: Regression tests (v1.0.1) — Store prefs isolation & ProviderRegistry OnInit scan
 do
+    ns.EventBus:FlushCoalesced()
     local rawDB = { enabled = true, showMinimapButton = true }
     local fired = 0
     local deferQueue = {}
