@@ -24,11 +24,18 @@ local function AddBool(cat, key, label, tooltip, onChanged)
     end
     if type(setting.SetValueChangedCallback) == "function" then
         setting:SetValueChangedCallback(function(_, value)
-            if ns.Store then
-                ns.Store:Patch("prefs", { [key] = value }, false, true)
+            local function Apply()
+                if ns.Store then
+                    ns.Store:Patch("prefs", { [key] = value }, false, true)
+                end
+                if type(onChanged) == "function" then
+                    onChanged(value)
+                end
             end
-            if type(onChanged) == "function" then
-                onChanged(value)
+            if ns.Platform and ns.Platform.Time and type(ns.Platform.Time.After) == "function" then
+                ns.Platform.Time:After(0, Apply)
+            else
+                Apply()
             end
         end)
     end

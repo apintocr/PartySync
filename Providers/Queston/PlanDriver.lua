@@ -17,6 +17,9 @@ local function IsValidRawKey(key)
         return true
     end
     if key:match("^zone:%d+$")
+        or key:match("^complete:%d+$")
+        or key:match("^next:%d+$")
+        or key:match("^elsewhere:%d+$")
         or key:match("^dungeon:%-?%d+$")
         or key:match("^chain:.+$")
         or key:match("^quest:%d+$")
@@ -28,7 +31,11 @@ local function IsValidRawKey(key)
     return false
 end
 
-local function ForcePlannerFollow(Q, preferMix)
+-- Requests that QuestonForever follow the newly chosen plan WITHOUT calling
+-- planner:Follow() synchronously. In QuestonForever/Planner.lua, Planner:Follow()
+-- reads self:Shown() (still the old plan until the new route finishes building
+-- asynchronously) and overwrites charState.chosen back to the old plan ID.
+local function RequestPlannerFollow(Q, preferMix, skipReplan)
     local planner = Q and Q.Planner
     if not planner then
         return
@@ -42,20 +49,19 @@ local function ForcePlannerFollow(Q, preferMix)
             state.following = true
         end
     end
-    planner.chosen = nil
-    planner.guidedKey = nil
 
     if Q.GuideBroker and type(Q.GuideBroker.TakeOver) == "function" then
         pcall(Q.GuideBroker.TakeOver, Q.GuideBroker, "plan")
     end
-    if type(planner.RequestPlan) == "function" then
-        pcall(planner.RequestPlan, planner, "follow")
-    end
-    if type(planner.Follow) == "function" then
-        pcall(planner.Follow, planner)
-    end
-    if Q.PlanShelf and type(Q.PlanShelf.Observe) == "function" then
-        pcall(Q.PlanShelf.Observe, Q.PlanShelf)
+    if not skipReplan then
+        planner.chosen = nil
+        planner.guidedKey = nil
+        if type(planner.RequestPlan) == "function" then
+            pcall(planner.RequestPlan, planner, "follow")
+        end
+        if Q.PlanShelf and type(Q.PlanShelf.Observe) == "function" then
+            pcall(Q.PlanShelf.Observe, Q.PlanShelf)
+        end
     end
     if type(Q.RequestRefresh) == "function" then
         pcall(Q.RequestRefresh, Q, "partysync-plan")
@@ -93,17 +99,21 @@ local function ApplyRawKeys(Q, rawKeys, ordered)
     if state.mix then
         state.chosen = "mix"
     else
-        local zone = validKeys[1]:match("^zone:(%d+)$")
-        if zone and type(planner.ChooseZone) == "function" then
+        local one = validKeys[1]
+        local dungeon = one:match("^dungeon:(.+)$")
+        local zone = one:match("^zone:(%d+)$")
+        if dungeon and type(planner.PrepareDungeon) == "function" then
+            pcall(planner.PrepareDungeon, planner, tonumber(dungeon) or dungeon)
+        elseif zone and type(planner.ChooseZone) == "function" then
             pcall(planner.ChooseZone, planner, tonumber(zone))
         elseif type(planner.Choose) == "function" then
-            pcall(planner.Choose, planner, validKeys[1])
+            pcall(planner.Choose, planner, one)
         else
-            state.chosen = validKeys[1]
+            state.chosen = one
         end
     end
 
-    ForcePlannerFollow(Q, true)
+    RequestPlannerFollow(Q, #validKeys > 1, false)
 
     local titles = {}
     if type(planner.PartTitle) == "function" then
@@ -128,7 +138,7 @@ local function ApplyCarryPlan(Q)
     end
     state.mix = nil
     state.chosen = "carry"
-    ForcePlannerFollow(Q, false)
+    RequestPlannerFollow(Q, false, false)
     return true, "Your quests"
 end
 
@@ -260,7 +270,7 @@ function PlanDriver:Apply(planPacket, onDone, attempt)
         if shelf and type(shelf.Focus) == "function" then
             local okF, res = pcall(shelf.Focus, shelf, validKeys, label)
             if okF and res ~= false then
-                ForcePlannerFollow(Q, true)
+                RequestPlannerFollow(Q, true, true)
                 if onDone then onDone(true, label, nil) end
                 return true, nil
             end
@@ -314,7 +324,7 @@ function PlanDriver:Apply(planPacket, onDone, attempt)
         if okDec and type(route) == "table" then
             local okFollow, applied, followWhy = pcall(routes.Follow, routes, route)
             if okFollow and applied == true then
-                ForcePlannerFollow(Q, true)
+                RequestPlannerFollow(Q, false, true)
                 if onDone then onDone(true, tostring(route.name or ""), nil) end
                 return true, nil
             end
@@ -547,7 +557,7 @@ function CatchUpDriver:ApplyFocus(questIDs, title)
     if shelf and type(shelf.Focus) == "function" then
         local okF, res = pcall(shelf.Focus, shelf, keys, title or "Party Catch-Up")
         if okF and res ~= false then
-            ForcePlannerFollow(Q, true)
+            RequestPlannerFollow(Q, true, true)
             return true, keys
         end
     end

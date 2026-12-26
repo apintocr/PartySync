@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.4 (2026-12-26)
+- **Fixed QuestonForever plan sync reverting to the old plan:** `PlanDriver` previously called `planner:Follow()` synchronously immediately after `PlanRoutes:Follow(route)` / `PlanShelf:Focus()` / `ApplyRawKeys()`. In QuestonForever, `Planner:Follow()` reads `self:Shown()` (still the old plan while the new route builds asynchronously) and overwrites `charState.chosen` back to the old plan ID. Replaced `ForcePlannerFollow` with `RequestPlannerFollow` so `PlanRoutes`'s own `PLAN_CHANGED` listener applies follow once the new route is ready, and added `PrepareDungeon` / `complete:` / `next:` / `elsewhere:` support.
+- **Fixed gamepad `[ADDON_ACTION_FORBIDDEN] SetPreferredGamepadInteractTarget()` when closing Settings:**
+  - `Platform.Settings:OpenCategory` now prefers engine-dispatched `C_SettingsUtil.OpenSettingsPanel` on keyboard/mouse, and refuses to open `SettingsPanel` from addon code in controller mode (printing the menu path to chat instead).
+  - Deferred `SettingsPanel` `SetValueChangedCallback` and `MinimapButton`'s `"Open Settings"` callback via `Time:After(0, ...)` so neither runs inside Blizzard's `MenuUtil` / `SettingsPanel` commit/close stacks.
+- Added Suite 9 unit tests covering async plan follow safety and gamepad Settings handling.
+
 ## v1.0.3 (2026-12-26)
 - **Fixed party peer discovery ("No Addon" when party member has PartySync):**
   - `Platform.Group:ShortName` now normalizes both hyphenated (`"Anterya-Moonlight"`) and space-delimited (`"Anterya Moonlight"`) WoW Forever `1.60.1` sender names, and `SessionService` keys remote peer tables by lowercase short name.

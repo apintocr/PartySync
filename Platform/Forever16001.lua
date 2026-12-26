@@ -771,13 +771,29 @@ end
 
 function Platform.Settings:OpenCategory(category)
     if not category or Platform.Combat:InLockdown() then
-        return false
+        return false, "combat"
     end
-    if Settings and type(Settings.OpenToCategory) == "function" and type(category.GetID) == "function" then
-        Settings.OpenToCategory(category:GetID())
-        return true
+    if Platform.Gamepad:IsUsingGamepad() then
+        local msg = (ns.L and ns.L.CHAT_SETTINGS_GAMEPAD)
+            or "Controller mode: open Options > AddOns > PartySync for Queston."
+        Platform.Chat:Print("|cffe6b84c[PartySync]|r " .. msg)
+        return false, "gamepad"
     end
-    return false
+    local catID = type(category.GetID) == "function" and category:GetID() or nil
+    local util = rawget(_G, "C_SettingsUtil")
+    if type(util) == "table" and type(util.OpenSettingsPanel) == "function" and catID ~= nil then
+        local ok = pcall(util.OpenSettingsPanel, catID)
+        if ok then
+            return true, nil
+        end
+    end
+    if Settings and type(Settings.OpenToCategory) == "function" and catID ~= nil then
+        local ok = pcall(Settings.OpenToCategory, catID)
+        if ok then
+            return true, nil
+        end
+    end
+    return false, "unavailable"
 end
 
 ----------------------------------------------------------------------------

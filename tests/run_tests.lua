@@ -436,6 +436,136 @@ do
     rawset(_G, "C_Timer", prevCTimer)
 end
 
+-- Suite 9: PlanDriver async follow safety & gamepad Settings taint fix (v1.0.4)
+do
+    local prevQF = rawget(_G, "QuestonForever")
+    local prevIsUsingGamepad = rawget(_G, "IsUsingGamepad")
+    local prevSettings = rawget(_G, "Settings")
+    local prevSettingsUtil = rawget(_G, "C_SettingsUtil")
+    local prevInCombat = rawget(_G, "InCombatLockdown")
+
+    local charState = { chosen = "zone:1424", following = false }
+    local syncFollowCalls = 0
+    local prepareDungeonArg = nil
+    local focusCalls = 0
+
+    local mockPlanner = {
+        CharState = function() return charState end,
+        Shown = function() return { id = "zone:1424", title = "Arathi" } end, -- still old plan!
+        SetMix = function(_, keys)
+            charState.mix = (#keys >= 2) and keys or nil
+        end,
+        SetPartsOrdered = function(_, ord)
+            charState.mixOrdered = ord and true or nil
+        end,
+        PrepareDungeon = function(_, id)
+            prepareDungeonArg = id
+            charState.chosen = "dungeon:" .. tostring(id)
+        end,
+        RequestPlan = function() end,
+        Follow = function()
+            syncFollowCalls = syncFollowCalls + 1
+            charState.chosen = "zone:1424" -- mimics QuestonForever overwriting chosen with old Shown()
+        end,
+        PartTitle = function(_, k) return k end,
+    }
+
+    local mockQF = {
+        Planner = mockPlanner,
+        PlanRoutes = {
+            Decode = function(_, code)
+                if code == "QR1:mock" then
+                    return { v = 1, name = "The Drowned City", order = "mine", parts = { { k = "dungeon", id = 16550 } } }
+                end
+                return nil, "bad"
+            end,
+            Follow = function()
+                charState.chosen = "dungeon:16550"
+                return true
+            end,
+        },
+        PlanShelf = {
+            Focus = function(_, keys, title)
+                focusCalls = focusCalls + 1
+                charState.mix = keys
+                charState.chosen = "mix"
+                return title ~= nil
+            end,
+            Focused = function() return nil end,
+            EndFocus = function() end,
+        },
+        GuideBroker = { TakeOver = function() end },
+        RequestRefresh = function() end,
+    }
+
+    rawset(_G, "QuestonForever", mockQF)
+    rawset(_G, "InCombatLockdown", function() return false end)
+
+    LoadModule("Providers/Queston/Bridge.lua")
+    LoadModule("Providers/Queston/PlanDriver.lua")
+
+    local doneOk = false
+    ns.QuestonPlanDriver:Apply({ code = "R|1|dungeon:16550|QR1:mock", fallbackTitle = "The Drowned City" }, function(ok)
+        doneOk = ok
+    end)
+    AssertEq(doneOk, true, "PlanDriver R| route apply succeeds")
+    AssertEq(syncFollowCalls, 0, "PlanDriver R| does NOT call planner:Follow() synchronously")
+    AssertEq(charState.chosen, "dungeon:16550", "PlanDriver R| preserves new chosen plan (not reverted to old Shown())")
+    AssertEq(charState.following, true, "PlanDriver R| marks following=true")
+
+    -- F| focus plan
+    syncFollowCalls = 0
+    local focusOk = false
+    ns.QuestonPlanDriver:Apply({ code = "F|Catch-Up|quest:65", fallbackTitle = "Catch-Up" }, function(ok)
+        focusOk = ok
+    end)
+    AssertEq(focusOk, true, "PlanDriver F| focus apply succeeds")
+    AssertEq(focusCalls, 1, "PlanDriver F| calls PlanShelf:Focus")
+    AssertEq(syncFollowCalls, 0, "PlanDriver F| does NOT call planner:Follow() synchronously")
+
+    -- K| single dungeon raw key
+    syncFollowCalls = 0
+    prepareDungeonArg = nil
+    charState.mix = nil
+    local rawOk = false
+    ns.QuestonPlanDriver:Apply({ code = "K|1|dungeon:16550", fallbackTitle = "The Drowned City" }, function(ok)
+        rawOk = ok
+    end)
+    AssertEq(rawOk, true, "PlanDriver K| single dungeon apply succeeds")
+    AssertEq(prepareDungeonArg, 16550, "PlanDriver K| calls PrepareDungeon(16550)")
+    AssertEq(syncFollowCalls, 0, "PlanDriver K| does NOT call planner:Follow() synchronously")
+
+    -- Gamepad Settings OpenCategory safety
+    local openToCatCalls = 0
+    local settingsUtilCalls = 0
+    rawset(_G, "Settings", {
+        OpenToCategory = function() openToCatCalls = openToCatCalls + 1 end,
+    })
+    rawset(_G, "C_SettingsUtil", {
+        OpenSettingsPanel = function() settingsUtilCalls = settingsUtilCalls + 1 end,
+    })
+    local mockCat = { GetID = function() return 42 end }
+
+    rawset(_G, "IsUsingGamepad", function() return true end)
+    local gpOk, gpErr = ns.Platform.Settings:OpenCategory(mockCat)
+    AssertEq(gpOk, false, "Settings:OpenCategory blocks opening on gamepad")
+    AssertEq(gpErr, "gamepad", "Settings:OpenCategory returns gamepad reason")
+    AssertEq(openToCatCalls, 0, "Settings.OpenToCategory never called on gamepad")
+    AssertEq(settingsUtilCalls, 0, "C_SettingsUtil.OpenSettingsPanel never called on gamepad")
+
+    rawset(_G, "IsUsingGamepad", function() return false end)
+    local kbOk = ns.Platform.Settings:OpenCategory(mockCat)
+    AssertEq(kbOk, true, "Settings:OpenCategory succeeds on keyboard/mouse")
+    AssertEq(settingsUtilCalls, 1, "Settings:OpenCategory prefers C_SettingsUtil.OpenSettingsPanel on keyboard/mouse")
+    AssertEq(openToCatCalls, 0, "Settings.OpenToCategory not used when C_SettingsUtil.OpenSettingsPanel exists")
+
+    rawset(_G, "QuestonForever", prevQF)
+    rawset(_G, "IsUsingGamepad", prevIsUsingGamepad)
+    rawset(_G, "Settings", prevSettings)
+    rawset(_G, "C_SettingsUtil", prevSettingsUtil)
+    rawset(_G, "InCombatLockdown", prevInCombat)
+end
+
 print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
 if failed > 0 then
     os.exit(1)

@@ -51,7 +51,13 @@ function MinimapButton:OpenMenu(owner)
         end)
         root:CreateDivider()
         root:CreateButton(L.MENU_SETTINGS, function()
-            if ns.SettingsPanel then ns.SettingsPanel:Open() end
+            if ns.Platform and ns.Platform.Time and type(ns.Platform.Time.After) == "function" then
+                ns.Platform.Time:After(0, function()
+                    if ns.SettingsPanel then ns.SettingsPanel:Open() end
+                end)
+            elseif ns.SettingsPanel then
+                ns.SettingsPanel:Open()
+            end
         end)
     end)
 end

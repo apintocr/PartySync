@@ -239,6 +239,7 @@ local L = {
     OPT_AUTOSYNC_TIP = "Automatically push plan updates to the party when your plan changes.",
     OPT_DEBUG = "Debug Logging",
     OPT_DEBUG_TIP = "Record verbose diagnostic entries in /ps log.",
+    CHAT_SETTINGS_GAMEPAD = "Controller mode: open Options > AddOns > PartySync for Queston (game panels cannot be opened from addons on gamepad).",
 
     -- Slash Help
     SLASH_HELP = "Commands: /ps [hub | sync | plan | wp | map | plans | quests | guided | tactical | test | status | options | log | debug | help]",
