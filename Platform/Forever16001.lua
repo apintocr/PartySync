@@ -21,10 +21,11 @@ local Platform = {
 ns.Platform = Platform
 
 local function IsSecret(v)
-    if type(issecretvalue) ~= "function" then
+    local fn = rawget(_G, "issecretvalue")
+    if type(fn) ~= "function" then
         return false
     end
-    local ok, r = pcall(issecretvalue, v)
+    local ok, r = pcall(fn, v)
     return ok and r == true
 end
 Platform.IsSecret = IsSecret
