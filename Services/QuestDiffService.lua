@@ -5,6 +5,9 @@ local QuestDiffService = {
     deps = { "EventBus", "Store", "Scheduler", "Router", "ProviderRegistry" },
     remoteLogs = {},
     lastRequestAt = 0,
+    SHARE_INTERVAL = 2.5,
+    shareQueue = {},
+    shareToken = nil,
 }
 ns.QuestDiffService = QuestDiffService
 
@@ -293,13 +296,59 @@ function QuestDiffService:GetMemberQuests(memberKey, filter)
     return out
 end
 
-function QuestDiffService:ShareOne(questID)
+function QuestDiffService:GetMembersMissingQuest(questID)
+    local missing = {}
+    if not (ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty()) then
+        return missing, 0
+    end
+    local partyUnits = ns.Platform.Group:GetPartyUnits() or {}
+    local remote = self:GetKnownRemoteLogs()
+    local remoteCompleted = (ns.ChainService and ns.ChainService.remoteCompleted) or {}
+    local connectedCount = 0
+
+    for _, pm in ipairs(partyUnits) do
+        local isConnected = true
+        if type(ns.Platform.Group.IsUnitConnected) == "function" then
+            isConnected = ns.Platform.Group:IsUnitConnected(pm.unit) ~= false
+        end
+        if isConnected then
+            connectedCount = connectedCount + 1
+            local rSet = remote[pm.name]
+            local cSet = remoteCompleted[pm.name]
+            local onQuest = (rSet and rSet[questID] ~= nil)
+                or (ns.Platform.QuestLog and ns.Platform.QuestLog:IsUnitOnQuest(pm.unit, questID))
+            local completed = (cSet and cSet[questID] == true)
+            if not onQuest and not completed then
+                missing[#missing + 1] = pm.name
+            end
+        end
+    end
+    return missing, connectedCount
+end
+
+function QuestDiffService:CancelShareQueue()
+    self.shareToken = nil
+    self.shareQueue = {}
+end
+
+function QuestDiffService:ShareOne(questID, opts)
     if ns.Platform.Combat:InLockdown() then
         local title = self:ResolveTitle(questID)
         ns.Scheduler:RunOutOfCombat("share_" .. tostring(questID), title, function()
-            QuestDiffService:ShareOne(questID)
+            QuestDiffService:ShareOne(questID, opts)
         end)
         return false, "combat"
+    end
+    if not (ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty()) then
+        return false, "not_in_party"
+    end
+    local missing = self:GetMembersMissingQuest(questID)
+    if #missing == 0 then
+        local title = self:ResolveTitle(questID)
+        if not (opts and opts.quiet) then
+            ns.Logger:Info(string.format(ns.L.CHAT_SHARE_ALREADY, title), false)
+        end
+        return false, "already_on_quest"
     end
     local ok, labelOrErr = ns.Platform.QuestLog:ShareQuest(questID)
     if ok then
@@ -310,20 +359,81 @@ function QuestDiffService:ShareOne(questID)
     return ok, labelOrErr
 end
 
+function QuestDiffService:PumpShareQueue(token)
+    if not token or token ~= self.shareToken then
+        return
+    end
+    if not self.shareQueue or #self.shareQueue == 0 then
+        self.shareToken = nil
+        return
+    end
+    if not (ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty()) then
+        self:CancelShareQueue()
+        return
+    end
+    if ns.Platform.Combat:InLockdown() then
+        ns.Scheduler:RunOutOfCombat("share_queue_pump", "Party quest share queue", function()
+            QuestDiffService:PumpShareQueue(token)
+        end)
+        return
+    end
+
+    local qid = table.remove(self.shareQueue, 1)
+    local ql = ns.Platform and ns.Platform.QuestLog
+    local stillOn = ql and ql:IsOnQuest(qid)
+    local stillPushable = stillOn and (ql:IsPushable(qid) ~= false)
+    local missing = stillPushable and self:GetMembersMissingQuest(qid) or {}
+
+    if stillPushable and #missing > 0 then
+        local ok, labelOrErr = ql:ShareQuest(qid)
+        if ok then
+            ns.Logger:Info(string.format(ns.L.CHAT_SHARED_ONE, tostring(labelOrErr)), false)
+        else
+            ns.Logger:Warn(string.format(ns.L.CHAT_SHARE_FAILED, tostring(labelOrErr)))
+        end
+    end
+
+    if #self.shareQueue > 0 then
+        local interval = self.SHARE_INTERVAL or 2.5
+        if ns.Platform and ns.Platform.Time and type(ns.Platform.Time.After) == "function" then
+            ns.Platform.Time:After(interval, function()
+                QuestDiffService:PumpShareQueue(token)
+            end)
+        else
+            self:PumpShareQueue(token)
+        end
+    else
+        self.shareToken = nil
+    end
+end
+
 function QuestDiffService:ShareAllPushable()
+    if not (ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty()) then
+        return 0
+    end
     local diff = self:ComputeDiff()
-    local count = 0
+    local queue = {}
     for i = 1, #(diff.missingFromParty or {}) do
         local item = diff.missingFromParty[i]
         if item.pushable then
-            local ok = ns.Platform.QuestLog:ShareQuest(item.questID)
-            if ok then count = count + 1 end
+            local missing = self:GetMembersMissingQuest(item.questID)
+            if #missing > 0 then
+                queue[#queue + 1] = item.questID
+            end
         end
     end
-    if count > 0 then
-        ns.Logger:Info(string.format(ns.L.CHAT_SHARED_BATCH, count), false)
+    if #queue == 0 then
+        return 0
     end
-    return count
+    self:CancelShareQueue()
+    local token = {}
+    self.shareToken = token
+    self.shareQueue = queue
+    if #queue > 1 then
+        ns.Logger:Info(string.format(ns.L.CHAT_SHARED_QUEUED, #queue, self.SHARE_INTERVAL or 2.5), false)
+    end
+    self:PumpShareQueue(token)
+    return #queue
 end
 
 function QuestDiffService:AskToShare(questID)
@@ -403,6 +513,7 @@ function QuestDiffService:OnSleep()
     if self.eventFrame then
         self.eventFrame:UnregisterEvent("QUEST_LOG_UPDATE")
     end
+    self:CancelShareQueue()
     ns.Router:UnregisterOwner(self)
     ns.EventBus:UnsubscribeOwner(self)
     ns.Scheduler:Cancel("qdiff_broadcast")

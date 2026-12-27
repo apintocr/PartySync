@@ -1313,6 +1313,121 @@ do
     rawset(_G, "IsInRaid", prevIsInRaid)
 end
 
+-- Suite 15: Slow, pre-checked quest sharing (v1.0.11)
+do
+    local prevGroup = ns.Platform.Group
+    local prevQuestLog = ns.Platform.QuestLog
+    local prevTimeAfter = ns.Platform.Time.After
+    local prevCombat = ns.Platform.Combat
+    local prevChainService = ns.ChainService
+
+    local pushed = {}
+    local timers = {}
+    local unitOnQuestMap = {}
+    local connectedMap = { party1 = true, party2 = false } -- party2 offline
+
+    ns.Platform.Combat = { InLockdown = function() return false end }
+    ns.Platform.Time.After = function(_, delay, fn)
+        timers[#timers + 1] = { delay = delay, fn = fn }
+    end
+    ns.Platform.Group = {
+        IsInParty = function() return true end,
+        IsLeader = function() return true end,
+        PlayerName = function() return "Anteryus" end,
+        ShortName = function(_, s) return s end,
+        IsUnitConnected = function(_, unit)
+            if connectedMap[unit] == nil then return true end
+            return connectedMap[unit]
+        end,
+        GetPartyUnits = function()
+            return {
+                { unit = "party1", name = "Debora", classToken = "PRIEST", isLeader = false },
+                { unit = "party2", name = "OfflineGuy", classToken = "MAGE", isLeader = false },
+            }
+        end,
+    }
+    ns.Platform.QuestLog = {
+        GetMyQuests = function()
+            local list = {
+                { questID = 101, title = "Wolf Pelts", complete = false, pushable = true },
+                { questID = 102, title = "Kobold Candles", complete = false, pushable = true },
+                { questID = 103, title = "Gold Dust", complete = false, pushable = true },
+            }
+            return list, { [101] = list[1], [102] = list[2], [103] = list[3] }
+        end,
+        GetTitle = function(_, qid)
+            local t = { [101] = "Wolf Pelts", [102] = "Kobold Candles", [103] = "Gold Dust" }
+            return t[qid] or ("Quest " .. tostring(qid))
+        end,
+        IsOnQuest = function(_, qid) return qid == 101 or qid == 102 or qid == 103 end,
+        IsPushable = function() return true end,
+        IsUnitOnQuest = function(_, unit, qid)
+            return unitOnQuestMap[unit] ~= nil and unitOnQuestMap[unit][qid] == true
+        end,
+        ShareQuest = function(_, qid)
+            pushed[#pushed + 1] = qid
+            return true, "Q" .. tostring(qid)
+        end,
+    }
+    ns.ChainService = { remoteCompleted = { Debora = { [103] = true } } }
+
+    ns.ProviderRegistry:Reset()
+    LoadModule("Services/QuestDiffService.lua")
+    ns.QuestDiffService.remoteLogs = {}
+
+    -- 1. Offline teammate (party2) skipped; if Debora has 101 natively, ShareOne skips
+    unitOnQuestMap = { party1 = { [101] = true } }
+    pushed = {}
+    local ok1, err1 = ns.QuestDiffService:ShareOne(101)
+    AssertEq(ok1, false, "ShareOne skips when connected teammate already has quest natively")
+    AssertEq(err1, "already_on_quest", "ShareOne returns already_on_quest")
+    AssertEq(#pushed, 0, "ShareQuest not called when teammate already on quest")
+
+    -- 2. Remote log check skips quest too
+    unitOnQuestMap = {}
+    ns.QuestDiffService.remoteLogs = { Debora = { [102] = true } }
+    local ok2, err2 = ns.QuestDiffService:ShareOne(102)
+    AssertEq(ok2, false, "ShareOne skips when teammate has quest in remoteLogs")
+    AssertEq(err2, "already_on_quest", "ShareOne returns already_on_quest for remoteLogs")
+    AssertEq(#pushed, 0, "ShareQuest not called when in remoteLogs")
+
+    -- 3. Completed check skips quest
+    ns.QuestDiffService.remoteLogs = {}
+    local ok3, err3 = ns.QuestDiffService:ShareOne(103)
+    AssertEq(ok3, false, "ShareOne skips when teammate already completed quest")
+    AssertEq(err3, "already_on_quest", "ShareOne returns already_on_quest for completed")
+    AssertEq(#pushed, 0, "ShareQuest not called when already completed")
+
+    -- 4. ShareAllPushable pushes 1 immediately, paces next at SHARE_INTERVAL, and re-checks live
+    ns.ChainService = { remoteCompleted = {} }
+    pushed, timers = {}, {}
+    local queued = ns.QuestDiffService:ShareAllPushable()
+    AssertEq(queued, 3, "ShareAllPushable enqueues all 3 missing pushable quests")
+    AssertEq(#pushed, 1, "Only 1 quest pushed immediately")
+    AssertEq(#timers, 1, "Next share scheduled via Time:After")
+    AssertEq(timers[1].delay, ns.QuestDiffService.SHARE_INTERVAL, "Share paced at SHARE_INTERVAL (2.5s)")
+
+    -- Simulate Debora picking up quest 102 before timer fires -> live re-check skips it!
+    local secondID = ns.QuestDiffService.shareQueue[1]
+    unitOnQuestMap = { party1 = { [secondID] = true } }
+    local nextTimer = table.remove(timers, 1)
+    nextTimer.fn()
+    AssertEq(#pushed, 1, "Live re-check skips quest teammate picked up before timer fired")
+    AssertEq(#timers, 1, "Remaining quest still scheduled")
+
+    -- 5. OnSleep cancels pending queue so stale timer does nothing
+    ns.QuestDiffService:OnSleep()
+    local cancelTimer = table.remove(timers, 1)
+    cancelTimer.fn()
+    AssertEq(#pushed, 1, "OnSleep cancels remaining queued shares cleanly")
+
+    ns.Platform.Group = prevGroup
+    ns.Platform.QuestLog = prevQuestLog
+    ns.Platform.Time.After = prevTimeAfter
+    ns.Platform.Combat = prevCombat
+    ns.ChainService = prevChainService
+end
+
 print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
 if failed > 0 then
     os.exit(1)

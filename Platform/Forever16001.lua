@@ -362,6 +362,16 @@ function Platform.Group:GetClassColorHex(classToken)
         math.floor(math.max(0, math.min(1, b)) * 255 + 0.5))
 end
 
+function Platform.Group:IsUnitConnected(unit)
+    if type(unit) ~= "string" or unit == "" then
+        return true
+    end
+    if type(UnitIsConnected) == "function" then
+        return UnitIsConnected(unit) == true
+    end
+    return true
+end
+
 function Platform.Group:GetPartyUnits()
     local out = {}
     if not self:IsInParty() then

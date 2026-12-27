@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.11 (2026-12-27)
+- **Slow, pre-checked quest sharing (prevents spam & redundant share prompts):**
+  - Added `Platform.Group:IsUnitConnected(unit)` to skip offline party members during share checks.
+  - Added `QuestDiffService:GetMembersMissingQuest(questID)` checking all known sources: native `C_QuestLog.IsUnitOnQuest`, merged remote logs (PartySync, QuestonForever, Questie), and `ChainService.remoteCompleted`.
+  - Updated `QuestDiffService:ShareOne(questID, opts)` to verify at least one connected party member is missing the quest before calling `ShareQuest`, logging a clear skip notice (`CHAT_SHARE_ALREADY`) when everyone already has or completed it.
+  - Updated `QuestDiffService:ShareAllPushable()` to pace multiple shares slowly (`SHARE_INTERVAL = 2.5s` apart) with a live re-check right before each `ShareQuest`, safe combat-lockdown deferral, and cancellation via `CancelShareQueue()` on `OnSleep()`.
+- Added Suite 15 unit tests verifying pre-share skip checks, paced queue timing, live re-checks, offline unit skipping, and `OnSleep()` queue cancellation.
+
 ## v1.0.10 (2026-12-27)
 - **Added "Active Plan Quests Only" scope (`scopeToActivePlan`) across all teammate types (Queston+PartySync, Queston-only, Questie-only, and No-Addon):**
   - Enriched `Queston/PlanDriver:GetTargetQuestIDs()` to extract quests from `step.pickups`, `step.questIDs`, `step.handins`, `step.nodes`, active `PlanShelf` focus keys, and `planner:PartQuests(key)` (cap raised to 120).
