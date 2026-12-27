@@ -13,7 +13,8 @@ function AutoSyncPlugin:OnWake()
         if prefs.enabled == false or prefs.enableAutoSync ~= true then
             return
         end
-        if not (ns.Platform.Group:IsInParty() and ns.Platform.Group:IsLeader()) then
+        local isEffLead = (ns.SessionService and ns.SessionService:IsEffectiveSyncLeader()) or ns.Platform.Group:IsLeader()
+        if not (ns.Platform.Group:IsInParty() and isEffLead) then
             return
         end
         ns.Scheduler:Debounce("autosync_plan", 2.0, function()

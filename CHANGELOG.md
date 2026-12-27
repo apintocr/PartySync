@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.6 (2026-12-27)
+- **Added opt-in Temporary Sync Leader (delegated sync authority):**
+  - When the WoW party leader has no compatible addon (or whenever any PartySync teammate offers to lead), a PartySync user can send a `LEAD_OFFER` request (**Lead Sync** button / `/ps lead` / minimap menu).
+  - Teammates receive a Chronicle-styled **Accept / Decline** toast (works even with the Hub closed) and `/ps accept` / `/ps decline`. Once accepted, the initiator becomes the **Temporary Sync Leader** and can push plans, waypoints, and catch-up syncs to consenting teammates without needing WoW party lead.
+  - Added `LEAD_OFFER`, `LEAD_ACCEPT`, and `LEAD_RELEASE` (high-priority in `Net/Router.lua`, zero raw `|` chars in `Net/Codec.lua`).
+  - Added **Step Down** (`/ps release`), auto-clearing when leaving the party, when the temp leader leaves, or when you become the real WoW party leader.
+  - Wired effective sync leader across `SyncService`, `ChainService`, `AutoSyncPlugin`, `AmbientDockPlugin`, `QuestonHookPlugin`, `MinimapButton`, `HubView`, and `/ps diag`.
+- Added Suite 11 unit tests covering protocol round-trips, pug-leader detection, offer/accept/decline/release lifecycle, and authorization checks.
+
 ## v1.0.5 (2026-12-27)
 - **Added proactive token-bucket priority throttle queue in `Net/Router.lua`:**
   - Respects WoW Forever `1.60.1`'s addon message throttle with a 6-token burst bucket and 1.2 tokens/sec sustained refill rate (single pump timer, `0.06s` chunk pacing gap).

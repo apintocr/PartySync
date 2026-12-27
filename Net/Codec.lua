@@ -113,7 +113,7 @@ end
 function Codec:Encode(msgType, data)
     local d = (type(data) == "table") and data or {}
 
-    if msgType == "HELLO_REQ" or msgType == "QLOG_REQ" then
+    if msgType == "HELLO_REQ" or msgType == "QLOG_REQ" or msgType == "LEAD_RELEASE" then
         return "", nil
     end
 
@@ -223,13 +223,32 @@ function Codec:Encode(msgType, data)
         return tostring(math.floor(q)), nil
     end
 
+    if msgType == "LEAD_OFFER" then
+        local seq = tonumber(d.seq)
+        if not seq or seq < 1 then
+            return nil, "invalid_seq"
+        end
+        return table.concat({
+            tostring(math.floor(seq)),
+            self:EscapeField(d.reason or "", 64),
+        }, ";"), nil
+    end
+
+    if msgType == "LEAD_ACCEPT" then
+        local leader = self:EscapeField(d.leader or "", 48)
+        if leader == "" then
+            return nil, "invalid_leader"
+        end
+        return leader .. ";" .. (d.accepted and "1" or "0"), nil
+    end
+
     return nil, "unknown_msg_type"
 end
 
 function Codec:Decode(msgType, payload)
     local p = tostring(payload or "")
 
-    if msgType == "HELLO_REQ" or msgType == "QLOG_REQ" then
+    if msgType == "HELLO_REQ" or msgType == "QLOG_REQ" or msgType == "LEAD_RELEASE" then
         return {}, nil
     end
 
@@ -374,6 +393,33 @@ function Codec:Decode(msgType, payload)
             return nil, "bad_share_req"
         end
         return { questID = math.floor(q) }, nil
+    end
+
+    if msgType == "LEAD_OFFER" then
+        local parts = Split(p, ";")
+        local seq = tonumber(parts[1])
+        if not seq or seq < 1 then
+            return nil, "bad_lead_offer"
+        end
+        return {
+            seq = math.floor(seq),
+            reason = self:UnescapeField(parts[2] or ""),
+        }, nil
+    end
+
+    if msgType == "LEAD_ACCEPT" then
+        local parts = Split(p, ";")
+        if #parts < 2 then
+            return nil, "bad_lead_accept"
+        end
+        local leader = self:UnescapeField(parts[1])
+        if leader == "" then
+            return nil, "bad_lead_accept_leader"
+        end
+        return {
+            leader = leader,
+            accepted = (parts[2] == "1"),
+        }, nil
     end
 
     return nil, "unknown_msg_type"

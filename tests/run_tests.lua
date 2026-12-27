@@ -704,6 +704,128 @@ do
     rawset(_G, "C_Timer", prevCTimer)
 end
 
+-- Suite 11: Temporary Sync Leader delegation (v1.0.6)
+do
+    -- 1. Codec round-trips for LEAD_OFFER, LEAD_ACCEPT, LEAD_RELEASE
+    local leadCases = {
+        { "LEAD_OFFER", { seq = 3, reason = "temp_lead" } },
+        { "LEAD_ACCEPT", { leader = "Anteryus", accepted = true } },
+        { "LEAD_ACCEPT", { leader = "Anteryus", accepted = false } },
+        { "LEAD_RELEASE", {} },
+    }
+    for _, c in ipairs(leadCases) do
+        local enc, eErr = ns.Codec:Encode(c[1], c[2])
+        Assert(enc ~= nil and eErr == nil, "Codec Encode " .. c[1])
+        Assert(not enc:find("|", 1, true), "Codec Encode " .. c[1] .. " has no raw '|'")
+        local dec, dErr = ns.Codec:Decode(c[1], enc)
+        Assert(type(dec) == "table" and dErr == nil, "Codec Decode " .. c[1])
+        if c[1] == "LEAD_OFFER" then
+            AssertEq(dec.seq, 3, "LEAD_OFFER seq preserved")
+            AssertEq(dec.reason, "temp_lead", "LEAD_OFFER reason preserved")
+        elseif c[1] == "LEAD_ACCEPT" then
+            AssertEq(dec.leader, "Anteryus", "LEAD_ACCEPT leader preserved")
+            AssertEq(dec.accepted, c[2].accepted, "LEAD_ACCEPT accepted preserved")
+        end
+    end
+
+    -- 2. Pug-leader scenario: PugLead (no addon) is WoW leader, Anteryus & Anterya have PartySync
+    local prevCChatInfo = rawget(_G, "C_ChatInfo")
+    local prevUnitFullName = rawget(_G, "UnitFullName")
+    local prevIsInGroup = rawget(_G, "IsInGroup")
+    local prevIsInRaid = rawget(_G, "IsInRaid")
+    local prevUnitExists = rawget(_G, "UnitExists")
+    local prevUnitIsGroupLeader = rawget(_G, "UnitIsGroupLeader")
+    local prevUnitClass = rawget(_G, "UnitClass")
+    local prevGetTime = rawget(_G, "GetTime")
+    local prevCTimer = rawget(_G, "C_Timer")
+
+    local fakeTime = 400
+    local sentFrames = {}
+    local timers = {}
+
+    rawset(_G, "GetTime", function() return fakeTime end)
+    rawset(_G, "C_Timer", { After = function(_, fn) timers[#timers + 1] = fn end })
+    rawset(_G, "IsInGroup", function() return true end)
+    rawset(_G, "IsInRaid", function() return false end)
+    rawset(_G, "UnitExists", function(u) return u == "player" or u == "party1" or u == "party2" end)
+    rawset(_G, "UnitIsGroupLeader", function(u) return u == "party1" end) -- PugLead is leader
+    rawset(_G, "UnitClass", function() return "Paladin", "PALADIN" end)
+    rawset(_G, "UnitFullName", function(u)
+        if u == "player" then return "Anteryus", "Moonlight" end
+        if u == "party1" then return "PugLead", "Moonlight" end
+        if u == "party2" then return "Anterya", "Moonlight" end
+        return nil
+    end)
+    rawset(_G, "C_ChatInfo", {
+        IsAddonMessagePrefixRegistered = function() return true end,
+        RegisterAddonMessagePrefix = function() return 0 end,
+        SendAddonMessage = function(_, msg)
+            sentFrames[#sentFrames + 1] = msg
+            return 0
+        end,
+    })
+
+    LoadModule("Platform/Forever16001.lua")
+    LoadModule("Net/Router.lua")
+    LoadModule("Services/SessionService.lua")
+    ns.Router:OnInit()
+    ns.Kernel.active = true
+    ns.SessionService:OnSleep()
+    ns.SessionService:OnWake()
+    ns.SessionService.remoteInfo["anterya"] = { ver = "1.0.6", caps = "plan,waypoint", planProvider = "queston", seenAt = fakeTime }
+    ns.SessionService:RebuildSession()
+
+    AssertEq(ns.SessionService:IsWowLeaderWithoutAddon(), true, "Detects WoW leader without addon")
+    AssertEq(ns.SessionService:HasAddonPeer(), true, "Detects PartySync peer Anterya")
+    AssertEq(ns.SessionService:CanOfferSyncLead(), true, "Non-leader with addon peer can offer sync lead")
+    AssertEq(ns.SessionService:IsEffectiveSyncLeader(), false, "Not effective leader before acceptance")
+
+    -- Offer sync lead
+    sentFrames = {}
+    AssertEq(ns.SessionService:OfferSyncLead(), true, "OfferSyncLead succeeds")
+    Assert(#sentFrames == 1 and sentFrames[1]:find("LEAD_OFFER", 1, true) ~= nil, "OfferSyncLead sends LEAD_OFFER")
+    AssertEq(ns.SessionService:IsEffectiveSyncLeader(), false, "Still not effective leader before LEAD_ACCEPT")
+
+    -- Receive LEAD_ACCEPT from Anterya
+    local acceptFrame = ns.Framer:Pack(77, "LEAD_ACCEPT", ns.Codec:Encode("LEAD_ACCEPT", { leader = "Anteryus", accepted = true }))[1]
+    ns.Router:OnAddonMessage(ns.Framer.PREFIX, acceptFrame, "PARTY", "Anterya Moonlight", false)
+    AssertEq(ns.SessionService:IsTempSyncLeader(), true, "LEAD_ACCEPT promotes initiator to Temp Sync Leader")
+    AssertEq(ns.SessionService:IsEffectiveSyncLeader(), true, "Temp Sync Leader is effective sync leader")
+
+    -- Step down sends LEAD_RELEASE and revokes temp leadership
+    sentFrames = {}
+    AssertEq(ns.SessionService:ReleaseSyncLead(), true, "ReleaseSyncLead succeeds")
+    Assert(#sentFrames == 1 and sentFrames[1]:find("LEAD_RELEASE", 1, true) ~= nil, "ReleaseSyncLead sends LEAD_RELEASE")
+    AssertEq(ns.SessionService:IsTempSyncLeader(), false, "Temp Sync Leader cleared after step down")
+
+    -- Receiver side: receive LEAD_OFFER -> Decline -> still unauthorized
+    local offerFrame = ns.Framer:Pack(78, "LEAD_OFFER", ns.Codec:Encode("LEAD_OFFER", { seq = 1, reason = "temp_lead" }))[1]
+    ns.Router:OnAddonMessage(ns.Framer.PREFIX, offerFrame, "PARTY", "Anterya Moonlight", false)
+    Assert(ns.SessionService.pendingOffer ~= nil, "Incoming LEAD_OFFER sets pendingOffer")
+    AssertEq(ns.SessionService:IsSenderSyncLeader("Anterya", false), false, "Sender unauthorized before accept")
+    AssertEq(ns.SessionService:DeclineSyncLead(), true, "DeclineSyncLead succeeds")
+    Assert(ns.SessionService.pendingOffer == nil, "DeclineSyncLead clears pendingOffer")
+    AssertEq(ns.SessionService:IsSenderSyncLeader("Anterya", false), false, "Sender remains unauthorized after decline")
+
+    -- Receiver side: receive LEAD_OFFER -> Accept -> authorized -> LEAD_RELEASE revokes
+    ns.Router:OnAddonMessage(ns.Framer.PREFIX, offerFrame, "PARTY", "Anterya Moonlight", false)
+    AssertEq(ns.SessionService:AcceptSyncLead(), true, "AcceptSyncLead succeeds")
+    AssertEq(ns.SessionService:IsSenderSyncLeader("Anterya", false), true, "AcceptSyncLead authorizes temp leader")
+    local relFrame = ns.Framer:Pack(79, "LEAD_RELEASE", "")[1]
+    ns.Router:OnAddonMessage(ns.Framer.PREFIX, relFrame, "PARTY", "Anterya Moonlight", false)
+    AssertEq(ns.SessionService:IsSenderSyncLeader("Anterya", false), false, "LEAD_RELEASE revokes temp leader authority")
+
+    rawset(_G, "C_ChatInfo", prevCChatInfo)
+    rawset(_G, "UnitFullName", prevUnitFullName)
+    rawset(_G, "IsInGroup", prevIsInGroup)
+    rawset(_G, "IsInRaid", prevIsInRaid)
+    rawset(_G, "UnitExists", prevUnitExists)
+    rawset(_G, "UnitIsGroupLeader", prevUnitIsGroupLeader)
+    rawset(_G, "UnitClass", prevUnitClass)
+    rawset(_G, "GetTime", prevGetTime)
+    rawset(_G, "C_Timer", prevCTimer)
+end
+
 print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
 if failed > 0 then
     os.exit(1)

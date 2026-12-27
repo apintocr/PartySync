@@ -99,7 +99,10 @@ function AmbientDockPlugin:Refresh()
     local gapCount = g and g.gapCount or 0
     f.text:SetText(string.format("%d/%d synced%s", aligned, total, gapCount > 0 and (" · " .. gapCount .. " gap") or ""))
     T:Tint(f.dot, (gapCount > 0) and "amber" or "emerald", 1)
-    f.syncBtn:SetLabelText(ns.Platform.Group:IsLeader() and "Sync" or "Ask")
+    local sess = ns.Store:Get("session") or {}
+    local isEffLead = sess.isLeader == true
+    local label = isEffLead and "Sync" or ((sess.wowLeaderNoAddon and sess.canOfferLead) and "Lead" or "Ask")
+    f.syncBtn:SetLabelText(label)
     f:Show()
 end
 

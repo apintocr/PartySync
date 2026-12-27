@@ -18,7 +18,8 @@ end
 
 function MinimapButton:OpenMenu(owner)
     local L = ns.L
-    local isLeader = ns.Platform.Group:IsLeader()
+    local sess = ns.Store:Get("session") or {}
+    local isLeader = sess.isLeader == true or ns.Platform.Group:IsLeader()
     local curMode = ns.Store:Get("ui").mode
 
     ns.Platform.UI:OpenContextMenu(owner or self.button or UIParent, function(_, root)
@@ -39,6 +40,15 @@ function MinimapButton:OpenMenu(owner)
         elseif ns.Platform.Group:IsInParty() then
             root:CreateButton(L.MENU_COPY_WP, function()
                 if ns.SyncService then ns.SyncService:CopyLeaderWaypoint() end
+            end)
+        end
+        if sess.isTempLeader or sess.acceptedTempLeader then
+            root:CreateButton(L.MENU_RELEASE_LEAD, function()
+                if ns.SessionService then ns.SessionService:ReleaseSyncLead() end
+            end)
+        elseif sess.canOfferLead then
+            root:CreateButton(L.MENU_OFFER_LEAD, function()
+                if ns.SessionService then ns.SessionService:OfferSyncLead() end
             end)
         end
         root:CreateButton((curMode == "guided") and L.MENU_MODE_TACTICAL or L.MENU_MODE_GUIDED, function()

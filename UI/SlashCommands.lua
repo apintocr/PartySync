@@ -58,6 +58,14 @@ function SlashCommands:Handle(raw)
         else
             ns.Logger:Info(ns.L.CHAT_NOT_IN_PARTY, false)
         end
+    elseif cmd == "lead" or cmd == "offer" then
+        if ns.SessionService then ns.SessionService:OfferSyncLead() end
+    elseif cmd == "accept" then
+        if ns.SessionService then ns.SessionService:AcceptSyncLead() end
+    elseif cmd == "decline" then
+        if ns.SessionService then ns.SessionService:DeclineSyncLead() end
+    elseif cmd == "release" or cmd == "unlead" then
+        if ns.SessionService then ns.SessionService:ReleaseSyncLead() end
     elseif cmd == "test" then
         if ns.SyncService then ns.SyncService:RunLoopbackTest() end
     elseif cmd == "status" then
@@ -85,8 +93,12 @@ function SlashCommands:Handle(raw)
             tostring(rStats.lastRxRawSender or "-")
         ))
         local sess = ns.Store:Get("session") or {}
-        ns.Platform.Chat:Print(string.format("Members: %d | Leader: %s | Channel: %s",
-            #(sess.memberOrder or {}), tostring(sess.leaderKey or "?"), tostring(sess.channel or "none")))
+        ns.Platform.Chat:Print(string.format("Members: %d | Leader: %s | TempSyncLead: %s | AcceptedTemp: %s | Channel: %s",
+            #(sess.memberOrder or {}),
+            tostring(sess.leaderKey or "?"),
+            tostring(sess.tempSyncLeader or "none"),
+            tostring(sess.acceptedTempLeader or "none"),
+            tostring(sess.channel or "none")))
         for _, key in ipairs(sess.memberOrder or {}) do
             local m = sess.members and sess.members[key]
             if m then

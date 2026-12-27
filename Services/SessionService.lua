@@ -10,6 +10,11 @@ local SessionService = {
     remoteAcks = {},
     answeredAt = {},
     lastLeaderWP = nil,
+    tempSyncLeader = nil,
+    acceptedTempLeader = nil,
+    acceptedBy = {},
+    pendingOffer = nil,
+    offerSeq = 0,
 }
 ns.SessionService = SessionService
 
@@ -65,7 +70,10 @@ function SessionService:BuildLocalWaypoint()
 end
 
 function SessionService:ComputeSyncStatus(member, leaderPlan)
-    if member.isLeader then
+    if member.isTempLeader then
+        return "synced", ns.L.STATUS_TEMP_LEADER
+    end
+    if member.isSyncLeader or member.isLeader then
         return "synced", ns.L.STATUS_LEADER_SYNCED
     end
     if not member.isSelf and not member.hasAddon then
@@ -88,13 +96,165 @@ function SessionService:ComputeSyncStatus(member, leaderPlan)
     return "unknown", ns.L.STATUS_UNKNOWN
 end
 
+function SessionService:HasAddonPeer()
+    local G = ns.Platform and ns.Platform.Group
+    if not G or not G:IsInParty() then
+        return false
+    end
+    for _, u in ipairs(G:GetPartyUnits()) do
+        local lk = KeyOf(u.name)
+        if self.remoteInfo[lk] or self.remotePlans[lk] or self.remoteWaypoints[lk] then
+            return true
+        end
+    end
+    return false
+end
+
+function SessionService:IsWowLeaderWithoutAddon()
+    local G = ns.Platform and ns.Platform.Group
+    if not G or not G:IsInParty() or G:IsLeader() then
+        return false
+    end
+    for _, u in ipairs(G:GetPartyUnits()) do
+        if u.isLeader then
+            local lk = KeyOf(u.name)
+            return not (self.remoteInfo[lk] or self.remotePlans[lk] or self.remoteWaypoints[lk])
+        end
+    end
+    return false
+end
+
+function SessionService:IsTempSyncLeader()
+    local G = ns.Platform and ns.Platform.Group
+    if not G or not G:IsInParty() or G:IsLeader() then
+        return false
+    end
+    return self.tempSyncLeader ~= nil and G:IsSelf(self.tempSyncLeader)
+end
+
+function SessionService:IsEffectiveSyncLeader()
+    local G = ns.Platform and ns.Platform.Group
+    if not G or not G:IsInParty() then
+        return false
+    end
+    return G:IsLeader() or self:IsTempSyncLeader()
+end
+
+function SessionService:CanOfferSyncLead()
+    local G = ns.Platform and ns.Platform.Group
+    if not G or not G:IsInParty() or G:IsLeader() or self:IsTempSyncLeader() then
+        return false
+    end
+    return self:HasAddonPeer()
+end
+
+function SessionService:IsSenderSyncLeader(sender, allowSelf)
+    local G = ns.Platform and ns.Platform.Group
+    if G and type(G.IsSenderLeader) == "function" and G:IsSenderLeader(sender, allowSelf) then
+        return true
+    end
+    if self.acceptedTempLeader ~= nil and KeyOf(sender) == self.acceptedTempLeader then
+        return true
+    end
+    return false
+end
+
+function SessionService:GetEffectiveLeaderKey(members, wowLeaderKey, myName)
+    if self:IsTempSyncLeader() then
+        return myName
+    end
+    if self.acceptedTempLeader and type(members) == "table" then
+        for key in pairs(members) do
+            if KeyOf(key) == self.acceptedTempLeader then
+                return key
+            end
+        end
+    end
+    return wowLeaderKey or myName
+end
+
+function SessionService:OfferSyncLead()
+    local G = ns.Platform and ns.Platform.Group
+    if not G or not G:IsInParty() then
+        ns.Logger:Warn(ns.L.CHAT_NOT_IN_PARTY)
+        return false
+    end
+    if G:IsLeader() then
+        return false
+    end
+    if not self:HasAddonPeer() then
+        ns.Logger:Warn(ns.L.CHAT_LEAD_NO_PEERS)
+        return false
+    end
+    self.offerSeq = (self.offerSeq or 0) + 1
+    local ok = ns.Router:Send("LEAD_OFFER", { seq = self.offerSeq, reason = "temp_lead" })
+    if ok then
+        ns.Logger:Info(ns.L.CHAT_LEAD_OFFER_SENT, false)
+    end
+    return ok
+end
+
+function SessionService:AcceptSyncLead()
+    if not self.pendingOffer then
+        ns.Logger:Info(ns.L.CHAT_LEAD_NO_PENDING, false)
+        return false
+    end
+    local offer = self.pendingOffer
+    self.pendingOffer = nil
+    self.acceptedTempLeader = offer.fromKey
+    self.tempSyncLeader = offer.from
+    ns.Router:Send("LEAD_ACCEPT", { leader = offer.from, accepted = true })
+    ns.Logger:Info(string.format(ns.L.CHAT_LEAD_ACCEPTED_SELF, offer.from), false)
+    self:RebuildSession()
+    return true
+end
+
+function SessionService:DeclineSyncLead()
+    if not self.pendingOffer then
+        ns.Logger:Info(ns.L.CHAT_LEAD_NO_PENDING, false)
+        return false
+    end
+    local offer = self.pendingOffer
+    self.pendingOffer = nil
+    ns.Router:Send("LEAD_ACCEPT", { leader = offer.from, accepted = false })
+    ns.Logger:Info(string.format(ns.L.CHAT_LEAD_DECLINED_SELF, offer.from), false)
+    self:RebuildSession()
+    return true
+end
+
+function SessionService:ReleaseSyncLead()
+    if self:IsTempSyncLeader() then
+        self.tempSyncLeader = nil
+        self.acceptedBy = {}
+        ns.Router:Send("LEAD_RELEASE", {})
+        ns.Logger:Info(ns.L.CHAT_LEAD_RELEASED, false)
+        self:RebuildSession()
+        return true
+    end
+    if self.acceptedTempLeader ~= nil then
+        self.acceptedTempLeader = nil
+        self.tempSyncLeader = nil
+        ns.Logger:Info(ns.L.CHAT_LEAD_RELEASED, false)
+        self:RebuildSession()
+        return true
+    end
+    return false
+end
+
 function SessionService:RebuildSession()
     local G = ns.Platform and ns.Platform.Group
     local inParty = G and G:IsInParty() or false
-    local isLeader = G and G:IsLeader() or false
+    local isWowLeader = G and G:IsLeader() or false
     local channel = G and G:GetChannel() or nil
     local myName = (G and G:PlayerName()) or ns.L.YOU
     local myClass = G and G:GetUnitClass("player") or nil
+
+    if not inParty or isWowLeader then
+        self.tempSyncLeader = nil
+        self.acceptedTempLeader = nil
+        self.acceptedBy = {}
+        self.pendingOffer = nil
+    end
 
     local localPlan = self:BuildLocalPlanState()
     local localWP = self:BuildLocalWaypoint()
@@ -102,7 +262,8 @@ function SessionService:RebuildSession()
 
     local members = {}
     local order = {}
-    local leaderKey = isLeader and myName or nil
+    local partyKeys = {}
+    local wowLeaderKey = isWowLeader and myName or nil
 
     local meRecord = {
         key = myName,
@@ -110,7 +271,7 @@ function SessionService:RebuildSession()
         name = myName,
         classToken = myClass,
         isSelf = true,
-        isLeader = isLeader or (not inParty),
+        isLeader = isWowLeader or (not inParty),
         hasAddon = true,
         version = ns.Platform and ns.Platform.AddOns and ns.Platform.AddOns:GetVersion(ns.addonName or "PartySync") or "1.0.0",
         provider = (provSummary.byCap and provSummary.byCap.plan) or "native",
@@ -126,8 +287,9 @@ function SessionService:RebuildSession()
         for _, u in ipairs(G:GetPartyUnits()) do
             local key = u.name
             local lk = KeyOf(u.name)
+            partyKeys[lk] = true
             if u.isLeader then
-                leaderKey = key
+                wowLeaderKey = key
             end
             local info = self.remoteInfo[lk]
             local rPlan = self.remotePlans[lk]
@@ -156,11 +318,25 @@ function SessionService:RebuildSession()
         end
     end
 
-    local leaderRec = leaderKey and members[leaderKey] or meRecord
+    -- Clear stale temp leader / offer if that teammate left the party
+    if self.tempSyncLeader and G and not G:IsSelf(self.tempSyncLeader) then
+        if not partyKeys[KeyOf(self.tempSyncLeader)] then
+            self.tempSyncLeader = nil
+            self.acceptedTempLeader = nil
+        end
+    end
+    if self.pendingOffer and not partyKeys[self.pendingOffer.fromKey] then
+        self.pendingOffer = nil
+    end
+
+    local effectiveLeaderKey = self:GetEffectiveLeaderKey(members, wowLeaderKey, myName)
+    local leaderRec = effectiveLeaderKey and members[effectiveLeaderKey] or meRecord
     local leaderPlan = leaderRec and leaderRec.plan or localPlan
 
     for i = 1, #order do
         local m = members[order[i]]
+        m.isSyncLeader = (m.key == effectiveLeaderKey)
+        m.isTempLeader = (self.tempSyncLeader ~= nil and KeyOf(m.key) == KeyOf(self.tempSyncLeader))
         local st, lbl = self:ComputeSyncStatus(m, leaderPlan)
         m.syncStatus = st
         m.statusLabel = lbl
@@ -174,9 +350,16 @@ function SessionService:RebuildSession()
     ns.Store:Patch("session", {
         active = ns.Kernel:IsActive(),
         inParty = inParty,
-        isLeader = isLeader,
+        isLeader = self:IsEffectiveSyncLeader(),
+        isWowLeader = isWowLeader,
+        isTempLeader = self:IsTempSyncLeader(),
+        tempSyncLeader = self.tempSyncLeader,
+        acceptedTempLeader = self.acceptedTempLeader,
+        canOfferLead = self:CanOfferSyncLead(),
+        wowLeaderNoAddon = self:IsWowLeaderWithoutAddon(),
+        pendingOffer = self.pendingOffer,
         channel = channel,
-        leaderKey = leaderKey or myName,
+        leaderKey = effectiveLeaderKey,
         members = members,
         memberOrder = order,
     })
@@ -388,6 +571,55 @@ function SessionService:OnWake()
         SessionService:RebuildSession()
     end)
 
+    ns.Router:RegisterHandler("LEAD_OFFER", self, function(sender, data)
+        if ns.Platform.Group:IsSelf(sender) then return end
+        local from = ShortName(sender)
+        local lk = KeyOf(sender)
+        SessionService.pendingOffer = {
+            from = from,
+            fromKey = lk,
+            seq = data.seq or 1,
+            at = Now(),
+        }
+        ns.Logger:Info(string.format(ns.L.CHAT_LEAD_OFFER_RECV, from), false)
+        SessionService:RebuildSession()
+    end)
+
+    ns.Router:RegisterHandler("LEAD_ACCEPT", self, function(sender, data)
+        if ns.Platform.Group:IsSelf(sender) then return end
+        if not ns.Platform.Group:IsSelf(data.leader) then return end
+        local from = ShortName(sender)
+        local lk = KeyOf(sender)
+        if data.accepted then
+            SessionService.tempSyncLeader = ns.Platform.Group:PlayerName()
+            SessionService.acceptedBy[lk] = true
+            ns.Logger:Info(string.format(ns.L.CHAT_LEAD_ACCEPTED_BY, from), false)
+            SessionService:RebuildSession()
+        else
+            ns.Logger:Info(string.format(ns.L.CHAT_LEAD_DECLINED_BY, from), false)
+        end
+    end)
+
+    ns.Router:RegisterHandler("LEAD_RELEASE", self, function(sender)
+        if ns.Platform.Group:IsSelf(sender) then return end
+        local lk = KeyOf(sender)
+        local from = ShortName(sender)
+        local changed = false
+        if SessionService.acceptedTempLeader == lk then
+            SessionService.acceptedTempLeader = nil
+            SessionService.tempSyncLeader = nil
+            changed = true
+        end
+        if SessionService.pendingOffer and SessionService.pendingOffer.fromKey == lk then
+            SessionService.pendingOffer = nil
+            changed = true
+        end
+        if changed then
+            ns.Logger:Info(string.format(ns.L.CHAT_LEAD_RELEASED_BY, from), false)
+            SessionService:RebuildSession()
+        end
+    end)
+
     bus:Subscribe("GROUP_CHANGED", self, function()
         SessionService:RebuildSession()
         sched:Debounce("session_hello", 0.8, function()
@@ -431,6 +663,10 @@ function SessionService:OnSleep()
     self.remoteAcks = {}
     self.answeredAt = {}
     self.lastLeaderWP = nil
+    self.tempSyncLeader = nil
+    self.acceptedTempLeader = nil
+    self.acceptedBy = {}
+    self.pendingOffer = nil
 end
 
 ns.Kernel:Register("SessionService", SessionService)

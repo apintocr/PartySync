@@ -178,6 +178,7 @@ local L = {
     -- Plugins
     QHOOK_SYNC = "Sync Party",
     QHOOK_REQUEST = "Request Sync",
+    QHOOK_OFFER_LEAD = "Lead Sync",
     QHOOK_SOLO = "PartySync",
     DOCK_TITLE = "PartySync",
     BADGE_CHAIN_TITLE = "Party Chain Gap",
@@ -197,6 +198,8 @@ local L = {
     MENU_SYNC_WP = "Sync Current Waypoint",
     MENU_SYNC_PLAN = "Sync Current Plan",
     MENU_COPY_WP = "Copy Leader Waypoint",
+    MENU_OFFER_LEAD = "Offer to Lead Sync",
+    MENU_RELEASE_LEAD = "Step Down as Sync Leader",
     MENU_MODE_GUIDED = "Switch to Guided Mode",
     MENU_MODE_TACTICAL = "Switch to Tactical Mode",
     MENU_TEST = "Run Solo Loopback Test",
@@ -211,6 +214,25 @@ local L = {
     BTN_TEST_LOOPBACK = "Test Loopback",
     BTN_PING_HERE = "Ping My Pos",
     WP_COME_TO = "Come to %s (%s)",
+
+    -- Temporary Sync Leader
+    STATUS_TEMP_LEADER = "Temp Sync Lead",
+    BTN_OFFER_LEAD = "Lead Sync",
+    BTN_RELEASE_LEAD = "Step Down",
+    BTN_ACCEPT = "Accept",
+    BTN_DECLINE = "Decline",
+    TOAST_LEAD_OFFER = "%s wants to be Temporary Sync Leader.\nAccept their plans & waypoints?",
+    TOAST_LEAD_HINT = "/ps accept  ·  /ps decline",
+    CHAT_LEAD_OFFER_SENT = "Requested to become Temporary Sync Leader. Waiting for teammate acceptance...",
+    CHAT_LEAD_OFFER_RECV = "%s wants to be Temporary Sync Leader. Click Accept or type /ps accept (or /ps decline).",
+    CHAT_LEAD_ACCEPTED_BY = "%s accepted you as Temporary Sync Leader.",
+    CHAT_LEAD_ACCEPTED_SELF = "Accepted %s as Temporary Sync Leader.",
+    CHAT_LEAD_DECLINED_BY = "%s declined your Temporary Sync Leader request.",
+    CHAT_LEAD_DECLINED_SELF = "Declined Temporary Sync Leader request from %s.",
+    CHAT_LEAD_RELEASED = "Temporary Sync Leader ended.",
+    CHAT_LEAD_RELEASED_BY = "%s stepped down as Temporary Sync Leader.",
+    CHAT_LEAD_NO_PEERS = "No other party member with PartySync detected yet.",
+    CHAT_LEAD_NO_PENDING = "No pending Temporary Sync Leader request.",
 
     -- Blizzard Settings
     OPT_ENABLED = "Enable PartySync",
@@ -242,7 +264,7 @@ local L = {
     CHAT_SETTINGS_GAMEPAD = "Controller mode: open Options > AddOns > PartySync for Queston (game panels cannot be opened from addons on gamepad).",
 
     -- Slash Help
-    SLASH_HELP = "Commands: /ps [hub | sync | plan | wp | map | plans | quests | guided | tactical | test | status | options | log | debug | help]",
+    SLASH_HELP = "Commands: /ps [hub | sync | plan | wp | here | lead | accept | decline | release | hello | map | plans | quests | guided | tactical | test | status | diag | options | log | debug | help]",
     SLASH_STATUS_HDR = "=== PartySync Status ===",
 }
 

@@ -97,13 +97,15 @@ function QuestonHookPlugin:Refresh()
         return
     end
     local btn = self:EnsureButton(host)
-    local role = ns.Platform.Group:GetRoleKey()
-    if role == "leader" then
-        btn:SetLabelText(ns.L.QHOOK_SYNC, "emerald")
-    elseif role == "member" then
-        btn:SetLabelText(ns.L.QHOOK_REQUEST, "azure")
-    else
+    local sess = ns.Store:Get("session") or {}
+    if not ns.Platform.Group:IsInParty() then
         btn:SetLabelText(ns.L.QHOOK_SOLO, "muted")
+    elseif sess.isLeader then
+        btn:SetLabelText(ns.L.QHOOK_SYNC, "emerald")
+    elseif sess.wowLeaderNoAddon and sess.canOfferLead then
+        btn:SetLabelText(ns.L.QHOOK_OFFER_LEAD, "gold")
+    else
+        btn:SetLabelText(ns.L.QHOOK_REQUEST, "azure")
     end
     local btnWidth = btn:GetWidth() or 96
     btn:ClearAllPoints()
@@ -138,6 +140,7 @@ function QuestonHookPlugin:OnInit()
     ns.EventBus:Subscribe("GROUP_CHANGED", self, function() QuestonHookPlugin:Refresh() end)
     ns.EventBus:Subscribe("KERNEL_STATE", self, function() QuestonHookPlugin:Refresh() end)
     ns.EventBus:Subscribe("STORE:prefs", self, function() QuestonHookPlugin:Refresh() end)
+    ns.EventBus:Subscribe("STORE:session", self, function() QuestonHookPlugin:Refresh() end)
 end
 
 function QuestonHookPlugin:OnWake()

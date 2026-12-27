@@ -199,6 +199,14 @@ function HubView:EnsureFrame()
     qSyncAll:SetPoint("LEFT", qSyncPlan, "RIGHT", 6, 0)
     f.qSyncAll = qSyncAll
 
+    local qStepDown = K:CreateButton(quickBar, { text = L.BTN_RELEASE_LEAD, width = 76, height = 22 })
+    qStepDown:SetPoint("LEFT", qSyncAll, "RIGHT", 6, 0)
+    qStepDown:SetScript("OnClick", function()
+        if ns.SessionService then ns.SessionService:ReleaseSyncLead() end
+    end)
+    qStepDown:Hide()
+    f.qStepDown = qStepDown
+
     local qHint = quickBar:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     qHint:SetPoint("LEFT", qSyncAll, "RIGHT", 10, 0)
     qHint:SetPoint("RIGHT", quickBar, "RIGHT", -8, 0)
@@ -835,7 +843,8 @@ function HubView:RenderTactical(f, analysis, ui)
     f.matContent:SetHeight(my + pH + 24)
 
     -- Action buttons
-    local isLeader = ns.Platform.Group:IsLeader()
+    local sessNow = ns.Store:Get("session") or {}
+    local isLeader = sessNow.isLeader == true or ns.Platform.Group:IsLeader()
     local catchCap = ns.ProviderRegistry:GetCapability("catchup")
     local hasCatchUp = catchCap and type(catchCap.GetFocus) == "function" and catchCap:GetFocus() ~= nil
     if hasCatchUp and isLeader then
@@ -858,7 +867,63 @@ function HubView:RenderTactical(f, analysis, ui)
     end)
 end
 
+function HubView:EnsureOfferToast()
+    if self.offerToast or type(CreateFrame) ~= "function" then
+        return self.offerToast
+    end
+    local L = ns.L
+    local t = CreateFrame("Frame", "PartySyncLeadOfferToast", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    t:SetSize(360, 74)
+    t:SetPoint("TOP", UIParent, "TOP", 0, -90)
+    t:SetFrameStrata("DIALOG")
+    t:SetClampedToScreen(true)
+    K:ApplyWindowChrome(t)
+
+    local msg = t:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    msg:SetPoint("TOPLEFT", t, "TOPLEFT", 12, -10)
+    msg:SetPoint("TOPRIGHT", t, "TOPRIGHT", -12, -10)
+    msg:SetJustifyH("CENTER")
+    msg:SetWordWrap(true)
+    T:Text(msg, "ivory")
+    t.msg = msg
+
+    local acceptBtn = K:CreateButton(t, { text = L.BTN_ACCEPT, variant = "primary", width = 84, height = 22 })
+    acceptBtn:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", 14, 10)
+    acceptBtn:SetScript("OnClick", function()
+        if ns.SessionService then ns.SessionService:AcceptSyncLead() end
+    end)
+
+    local declineBtn = K:CreateButton(t, { text = L.BTN_DECLINE, width = 84, height = 22 })
+    declineBtn:SetPoint("LEFT", acceptBtn, "RIGHT", 8, 0)
+    declineBtn:SetScript("OnClick", function()
+        if ns.SessionService then ns.SessionService:DeclineSyncLead() end
+    end)
+
+    local hint = t:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    hint:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", -12, 14)
+    hint:SetText(L.TOAST_LEAD_HINT)
+    T:Text(hint, "muted")
+
+    t:Hide()
+    self.offerToast = t
+    return t
+end
+
+function HubView:RenderOfferToast(sess)
+    local offer = sess and sess.pendingOffer or nil
+    if not offer then
+        if self.offerToast then self.offerToast:Hide() end
+        return
+    end
+    local t = self:EnsureOfferToast()
+    if not t then return end
+    t.msg:SetText(string.format(ns.L.TOAST_LEAD_OFFER, tostring(offer.from or "?")))
+    t:Show()
+end
+
 function HubView:Render()
+    local sess = ns.Store:Get("session") or {}
+    self:RenderOfferToast(sess)
     if not self.frame then return end
     local ui = ns.Store:Get("ui")
     if not ui.hubOpen then
@@ -869,7 +934,6 @@ function HubView:Render()
 
     local f = self.frame
     local L = ns.L
-    local sess = ns.Store:Get("session") or {}
     local localState = ns.Store:Get("localState") or {}
     local analysis = ns.Store:Get("analysis") or {}
     local combat = ns.Store:Get("combat") or {}
@@ -926,6 +990,7 @@ function HubView:Render()
     -- Update always-visible Quick Sync Bar
     local inParty = sess.inParty == true
     local isLeader = sess.isLeader == true
+    local showStepDown = inParty and (sess.isTempLeader == true or sess.acceptedTempLeader ~= nil)
     if not inParty then
         f.qSyncWP:SetLabelText(L.BTN_TEST_LOOPBACK)
         f.qSyncWP:SetScript("OnClick", function() ns.SyncService:RunLoopbackTest() end)
@@ -933,6 +998,10 @@ function HubView:Render()
         f.qSyncPlan:SetScript("OnClick", function() ns.SyncService:PingHere(true) end)
         f.qSyncPlan:Show()
         f.qSyncAll:Hide()
+        f.qStepDown:Hide()
+        f.qHint:ClearAllPoints()
+        f.qHint:SetPoint("LEFT", f.qSyncPlan, "RIGHT", 10, 0)
+        f.qHint:SetPoint("RIGHT", f.quickBar, "RIGHT", -8, 0)
         f.qHint:SetText("Solo — test mode")
     elseif isLeader then
         f.qSyncWP:SetLabelText(L.BTN_SYNC_WP)
@@ -943,16 +1012,57 @@ function HubView:Render()
         f.qSyncAll:SetLabelText(L.BTN_SYNC_ALL)
         f.qSyncAll:SetScript("OnClick", function() ns.SyncService:PushAll(false) end)
         f.qSyncAll:Show()
+        if showStepDown then
+            f.qStepDown:Show()
+            f.qHint:ClearAllPoints()
+            f.qHint:SetPoint("LEFT", f.qStepDown, "RIGHT", 10, 0)
+            f.qHint:SetPoint("RIGHT", f.quickBar, "RIGHT", -8, 0)
+        else
+            f.qStepDown:Hide()
+            f.qHint:ClearAllPoints()
+            f.qHint:SetPoint("LEFT", f.qSyncAll, "RIGHT", 10, 0)
+            f.qHint:SetPoint("RIGHT", f.quickBar, "RIGHT", -8, 0)
+        end
         local localWP = localState.waypoint
-        f.qHint:SetText(localWP and localWP.title or L.TIP_NO_WP)
+        local prefix = sess.isTempLeader and "Temp Lead · " or ""
+        f.qHint:SetText(prefix .. (localWP and localWP.title or L.TIP_NO_WP))
+    elseif sess.wowLeaderNoAddon and sess.canOfferLead then
+        f.qSyncWP:SetLabelText(L.BTN_OFFER_LEAD)
+        f.qSyncWP:SetScript("OnClick", function() ns.SessionService:OfferSyncLead() end)
+        f.qSyncPlan:SetLabelText(L.BTN_COPY_LEADER_WP)
+        f.qSyncPlan:SetScript("OnClick", function() ns.SyncService:CopyLeaderWaypoint() end)
+        f.qSyncPlan:Show()
+        f.qSyncAll:Hide()
+        f.qStepDown:Hide()
+        f.qHint:ClearAllPoints()
+        f.qHint:SetPoint("LEFT", f.qSyncPlan, "RIGHT", 10, 0)
+        f.qHint:SetPoint("RIGHT", f.quickBar, "RIGHT", -8, 0)
+        f.qHint:SetText("WoW leader has no addon")
     else
         f.qSyncWP:SetLabelText(L.BTN_REQUEST_SYNC)
         f.qSyncWP:SetScript("OnClick", function() ns.SyncService:RequestSync(false) end)
         f.qSyncPlan:SetLabelText(L.BTN_COPY_LEADER_WP)
         f.qSyncPlan:SetScript("OnClick", function() ns.SyncService:CopyLeaderWaypoint() end)
         f.qSyncPlan:Show()
-        f.qSyncAll:Hide()
-        f.qHint:SetText("Member — sync from leader")
+        if sess.canOfferLead then
+            f.qSyncAll:SetLabelText(L.BTN_OFFER_LEAD)
+            f.qSyncAll:SetScript("OnClick", function() ns.SessionService:OfferSyncLead() end)
+            f.qSyncAll:Show()
+        else
+            f.qSyncAll:Hide()
+        end
+        if showStepDown then
+            f.qStepDown:Show()
+            f.qHint:ClearAllPoints()
+            f.qHint:SetPoint("LEFT", f.qStepDown, "RIGHT", 10, 0)
+            f.qHint:SetPoint("RIGHT", f.quickBar, "RIGHT", -8, 0)
+        else
+            f.qStepDown:Hide()
+            f.qHint:ClearAllPoints()
+            f.qHint:SetPoint("LEFT", sess.canOfferLead and f.qSyncAll or f.qSyncPlan, "RIGHT", 10, 0)
+            f.qHint:SetPoint("RIGHT", f.quickBar, "RIGHT", -8, 0)
+        end
+        f.qHint:SetText(sess.acceptedTempLeader and ("Temp Lead: " .. tostring(sess.tempSyncLeader or "")) or "Member — sync from leader")
     end
     if isGuided then
         f.guidedPane:Show()

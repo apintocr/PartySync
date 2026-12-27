@@ -17,6 +17,21 @@ local function Prefs()
     return ns.Store:Get("prefs") or {}
 end
 
+local function IsEffectiveLeader()
+    if ns.SessionService and type(ns.SessionService.IsEffectiveSyncLeader) == "function" then
+        return ns.SessionService:IsEffectiveSyncLeader()
+    end
+    return ns.Platform and ns.Platform.Group and ns.Platform.Group:IsLeader() or false
+end
+
+local function IsAuthorizedLeader(sender)
+    if ns.SessionService and type(ns.SessionService.IsSenderSyncLeader) == "function" then
+        return ns.SessionService:IsSenderSyncLeader(sender, false)
+    end
+    return ns.Platform and ns.Platform.Group and type(ns.Platform.Group.IsSenderLeader) == "function"
+        and ns.Platform.Group:IsSenderLeader(sender, false) or false
+end
+
 function SyncService:PushPlan(loopback, quiet)
     local planCap, planProv = ns.ProviderRegistry:GetCapability("plan")
     if not planCap or type(planCap.Capture) ~= "function" then
@@ -189,8 +204,11 @@ function SyncService:ActionForRole()
         ns.Logger:Info(ns.L.CHAT_NOT_IN_PARTY, false)
         return false, "not_in_party"
     end
-    if ns.Platform.Group:IsLeader() then
+    if IsEffectiveLeader() then
         return self:PushAll(false)
+    end
+    if ns.SessionService and ns.SessionService:IsWowLeaderWithoutAddon() and ns.SessionService:CanOfferSyncLead() then
+        return ns.SessionService:OfferSyncLead()
     end
     return self:RequestSync(false)
 end
@@ -219,8 +237,7 @@ function SyncService:HandleIncomingPlan(sender, data, meta)
     if not isLoop and ns.Platform.Group:IsSelf(sender) then
         return
     end
-    if not isLoop and type(ns.Platform.Group.IsSenderLeader) == "function"
-        and not ns.Platform.Group:IsSenderLeader(sender, false) then
+    if not isLoop and not IsAuthorizedLeader(sender) then
         ns.Logger:Debug("AUTH", "Ignored SYNC_PLAN from non-leader: " .. tostring(sender))
         return
     end
@@ -270,8 +287,7 @@ function SyncService:HandleIncomingWaypoint(sender, data, meta)
     if not isLoop and ns.Platform.Group:IsSelf(sender) then
         return
     end
-    if not isLoop and type(ns.Platform.Group.IsSenderLeader) == "function"
-        and not ns.Platform.Group:IsSenderLeader(sender, false) then
+    if not isLoop and not IsAuthorizedLeader(sender) then
         ns.Logger:Debug("AUTH", "Ignored SYNC_WP from non-leader: " .. tostring(sender))
         return
     end
@@ -325,7 +341,7 @@ function SyncService:OnWake()
     end)
     ns.Router:RegisterHandler("SYNC_REQ", self, function(sender, data)
         if ns.Platform.Group:IsSelf(sender) then return end
-        if not ns.Platform.Group:IsLeader() then return end
+        if not IsEffectiveLeader() then return end
         if data.wantPlan ~= false then
             SyncService:PushPlan(false, true)
         end

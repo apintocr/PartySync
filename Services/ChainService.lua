@@ -467,7 +467,7 @@ function ChainService:SyncCatchUpPlan(entryOrNil)
         wpCap:ApplyQueue(stops, title)
     end
 
-    if ns.Platform.Group:IsInParty() and ns.Platform.Group:IsLeader() then
+    if ns.Platform.Group:IsInParty() and (ns.SessionService and ns.SessionService:IsEffectiveSyncLeader() or ns.Platform.Group:IsLeader()) then
         ns.SyncService:PushPlan(false, true)
         if #stops > 0 then
             ns.SyncService:PushWaypointQueue(stops, title, false, true)
@@ -496,7 +496,7 @@ function ChainService:SyncPreQuestWaypoints(entryOrNil)
     if wpCap and type(wpCap.ApplyQueue) == "function" then
         wpCap:ApplyQueue(stops, title)
     end
-    if ns.Platform.Group:IsInParty() and ns.Platform.Group:IsLeader() then
+    if ns.Platform.Group:IsInParty() and (ns.SessionService and ns.SessionService:IsEffectiveSyncLeader() or ns.Platform.Group:IsLeader()) then
         ns.SyncService:PushWaypointQueue(stops, title, false, true)
     end
     ns.Logger:Info(string.format(ns.L.CHAT_CHAIN_WP_SENT, #stops, title), false)
@@ -513,7 +513,7 @@ function ChainService:EndCatchUpAndSync()
         return false
     end
     ns.Logger:Info(ns.L.CHAT_CHAIN_ENDED, false)
-    if ns.Platform.Group:IsInParty() and ns.Platform.Group:IsLeader() then
+    if ns.Platform.Group:IsInParty() and (ns.SessionService and ns.SessionService:IsEffectiveSyncLeader() or ns.Platform.Group:IsLeader()) then
         ns.Platform.Time:After(0.3, function()
             ns.SyncService:PushAll(false)
         end)
@@ -524,13 +524,17 @@ end
 
 function ChainService:ExecuteGuidedSync()
     local sum = self:GetGuidedSummary()
+    local isEffLead = (ns.SessionService and ns.SessionService:IsEffectiveSyncLeader()) or ns.Platform.Group:IsLeader()
     if not (ns.Platform.Group:IsInParty()) then
         return ns.SyncService:RunLoopbackTest()
     end
-    if sum.hasCatchUp and ns.Platform.Group:IsLeader() then
+    if sum.hasCatchUp and isEffLead then
         return self:EndCatchUpAndSync()
     end
-    if not ns.Platform.Group:IsLeader() then
+    if not isEffLead then
+        if ns.SessionService and ns.SessionService:IsWowLeaderWithoutAddon() and ns.SessionService:CanOfferSyncLead() then
+            return ns.SessionService:OfferSyncLead()
+        end
         return ns.SyncService:RequestSync(false)
     end
     if sum.shareableCount > 0 then
