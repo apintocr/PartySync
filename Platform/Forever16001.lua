@@ -366,8 +366,9 @@ function Platform.Group:IsUnitConnected(unit)
     if type(unit) ~= "string" or unit == "" then
         return true
     end
-    if type(UnitIsConnected) == "function" then
-        return UnitIsConnected(unit) == true
+    local fn = rawget(_G, "UnitIsConnected")
+    if type(fn) == "function" then
+        return fn(unit) == true
     end
     return true
 end
