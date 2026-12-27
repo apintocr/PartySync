@@ -1429,6 +1429,93 @@ do
     ns.ChainService = prevChainService
 end
 
+-- Suite 16: Schema v2 migration, MinimapButton sync summary & ShareBarPlugin (v1.0.12)
+do
+    -- 1. Schema defaults & v1 -> v2 migration
+    local fresh = ns.Schema:SanitizeDB(nil)
+    AssertEq(fresh.schemaVersion, 2, "Fresh DB gets schemaVersion 2")
+    AssertEq(fresh.enableAmbientDock, false, "Fresh DB disables AmbientDock by default")
+    AssertEq(fresh.enableShareBar, true, "Fresh DB enables Chat Share Bar by default")
+    AssertEq(fresh.shareBarX, 32, "Fresh DB sets default shareBarX")
+    AssertEq(fresh.shareBarY, 185, "Fresh DB sets default shareBarY")
+
+    local migrated = ns.Schema:SanitizeDB({ enableAmbientDock = true })
+    AssertEq(migrated.schemaVersion, 2, "Legacy v1 DB migrates to schemaVersion 2")
+    AssertEq(migrated.enableAmbientDock, false, "Legacy v1 DB disables AmbientDock once")
+
+    local preserved = ns.Schema:SanitizeDB({ schemaVersion = 2, enableAmbientDock = true })
+    AssertEq(preserved.enableAmbientDock, true, "Explicit v2 DB preserves enableAmbientDock=true")
+
+    -- 2. MinimapButton:GetSyncStatusSummary dot colors
+    local prevGroup = ns.Platform.Group
+    local prevSched = ns.Scheduler
+    local inPartyMock = false
+    local combatQueuedMock = false
+    ns.Platform.Group = {
+        IsInParty = function() return inPartyMock end,
+        IsLeader = function() return inPartyMock end,
+    }
+    ns.Scheduler = {
+        HasQueuedCombat = function() return combatQueuedMock end,
+    }
+    LoadModule("UI/Tokens.lua")
+    LoadModule("UI/Kit.lua")
+    LoadModule("UI/MinimapButton.lua")
+
+    ns.Store:Set("analysis", { guided = { syncedCount = 2, totalCount = 2, gapCount = 0, divergedCount = 0 } }, true)
+    AssertEq(ns.MinimapButton:GetSyncStatusSummary().dotColor, nil, "Solo minimap dot is hidden")
+
+    inPartyMock = true
+    AssertEq(ns.MinimapButton:GetSyncStatusSummary().dotColor, "emerald", "Aligned party minimap dot is emerald")
+
+    ns.Store:Set("analysis", { guided = { syncedCount = 1, totalCount = 2, gapCount = 1, divergedCount = 0 } }, true)
+    AssertEq(ns.MinimapButton:GetSyncStatusSummary().dotColor, "amber", "Party with gap shows amber dot")
+
+    ns.Store:Set("analysis", { guided = { syncedCount = 1, totalCount = 2, gapCount = 0, divergedCount = 1 } }, true)
+    AssertEq(ns.MinimapButton:GetSyncStatusSummary().dotColor, "crimson", "Diverged party shows crimson dot")
+
+    combatQueuedMock = true
+    AssertEq(ns.MinimapButton:GetSyncStatusSummary().dotColor, "amber", "Queued combat overrides dot to amber")
+
+    -- 3. ShareBarPlugin visibility, toggle & button dispatch
+    local prevAssist = ns.PartyChatAssistService
+    local calls = {}
+    ns.PartyChatAssistService = {
+        ShareNextQuestAndDestination = function() calls.next = (calls.next or 0) + 1 end,
+        ShareNextQuest = function() calls.quest = (calls.quest or 0) + 1 end,
+        ShareNextDestination = function() calls.dest = (calls.dest or 0) + 1 end,
+        ShareQuestieWay = function() calls.way = (calls.way or 0) + 1 end,
+        ShareMyLocation = function() calls.here = (calls.here or 0) + 1 end,
+        SharePlanCheckToChat = function() calls.plan = (calls.plan or 0) + 1 end,
+        SharePushableQuestsNative = function() calls.push = (calls.push or 0) + 1 end,
+    }
+    LoadModule("Plugins/ShareBar.lua")
+
+    ns.Store:Patch("prefs", { enabled = true, enableShareBar = true, hideUIWhenSolo = false }, true)
+    AssertEq(ns.ShareBarPlugin:IsVisible(), true, "ShareBar visible when enabled")
+
+    ns.ShareBarPlugin:Toggle(false)
+    AssertEq(ns.ShareBarPlugin:IsVisible(), false, "ShareBar Toggle hides bar")
+
+    ns.ShareBarPlugin:SetVisible(true, false)
+    AssertEq(ns.ShareBarPlugin:IsVisible(), true, "ShareBar SetVisible(true) shows bar")
+
+    inPartyMock = false
+    ns.Store:Patch("prefs", { hideUIWhenSolo = true }, true)
+    AssertEq(ns.ShareBarPlugin:IsVisible(), false, "ShareBar respects hideUIWhenSolo")
+
+    AssertEq(#ns.ShareBarPlugin.BUTTON_DEFS, 7, "ShareBar exposes 7 quick share buttons")
+    for _, def in ipairs(ns.ShareBarPlugin.BUTTON_DEFS) do
+        def.onClick()
+        AssertEq(calls[def.key], 1, "ShareBar button '" .. def.key .. "' dispatches to PartyChatAssistService")
+    end
+
+    ns.Store:Patch("prefs", { enabled = true, enableShareBar = true, hideUIWhenSolo = false }, true)
+    ns.PartyChatAssistService = prevAssist
+    ns.Platform.Group = prevGroup
+    ns.Scheduler = prevSched
+end
+
 print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
 if failed > 0 then
     os.exit(1)

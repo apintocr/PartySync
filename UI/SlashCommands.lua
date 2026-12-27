@@ -35,6 +35,8 @@ function SlashCommands:Handle(raw)
         if ns.SyncService then ns.SyncService:PushWaypoint(false, false, true) end
     elseif cmd == "here" or cmd == "ping" then
         if ns.SyncService then ns.SyncService:PingHere(false) end
+    elseif cmd == "sharebar" or cmd == "bar" then
+        if ns.ShareBarPlugin then ns.ShareBarPlugin:Toggle(true) end
     elseif cmd == "chat" then
         if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareNextQuestAndDestination() end
     elseif cmd == "sharequest" then

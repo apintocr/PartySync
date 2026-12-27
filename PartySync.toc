@@ -2,7 +2,7 @@
 ## Title: PartySync for Queston
 ## Notes: Modular, provider-agnostic co-op party quest, chain, plan, and waypoint sync companion for WoW: Forever (Queston Forever SDK + Native Fallback).
 ## Author: apintocr
-## Version: 1.0.11
+## Version: 1.0.12
 ## Category: Quests & Leveling
 ## OptionalDeps: QuestonForever, Questie
 ## SavedVariables: PartySyncDB
@@ -58,6 +58,7 @@ UI\SlashCommands.lua
 # Optional Modular Plugins
 Plugins\QuestonHook.lua
 Plugins\AmbientDock.lua
+Plugins\ShareBar.lua
 Plugins\TrackerBadges.lua
 Plugins\HoldUp.lua
 Plugins\AutoSync.lua

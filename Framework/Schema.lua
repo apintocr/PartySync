@@ -6,6 +6,7 @@ local Schema = {}
 ns.Schema = Schema
 
 Schema.DEFAULTS = {
+    schemaVersion = 2,
     enabled = true,
     guidedDefault = false,
     syncPlan = true,
@@ -15,7 +16,8 @@ Schema.DEFAULTS = {
     hideUIWhenSolo = false,
     showChatMessages = true,
     enableQuestonHook = true,
-    enableAmbientDock = true,
+    enableAmbientDock = false,
+    enableShareBar = true,
     enableTrackerBadges = true,
     enableHoldUp = true,
     enableAutoSync = false,
@@ -30,6 +32,8 @@ Schema.DEFAULTS = {
     drawerHeight = 560,
     dockX = -220,
     dockY = -120,
+    shareBarX = 32,
+    shareBarY = 185,
 }
 
 Schema.DIMENSION_BOUNDS = {
@@ -41,6 +45,8 @@ Schema.DIMENSION_BOUNDS = {
     drawerHeight = { 440, 880 },
     dockX = { -2000, 2000 },
     dockY = { -2000, 2000 },
+    shareBarX = { -2000, 3000 },
+    shareBarY = { -2000, 2000 },
 }
 
 Schema.ENUMS = {
@@ -85,7 +91,9 @@ function Schema.SafeEnum(value, allowed, fallback)
 end
 
 function Schema:SanitizeDB(raw)
-    local db = (type(raw) == "table") and raw or {}
+    local hadRawTable = (type(raw) == "table")
+    local prevVersion = (hadRawTable and type(raw.schemaVersion) == "number") and raw.schemaVersion or 0
+    local db = hadRawTable and raw or {}
     for key, defaultVal in pairs(self.DEFAULTS) do
         local vtype = type(defaultVal)
         if vtype == "boolean" then
@@ -107,6 +115,13 @@ function Schema:SanitizeDB(raw)
                 db[key] = defaultVal
             end
         end
+    end
+    if hadRawTable and prevVersion < 2 then
+        db.enableAmbientDock = false
+        db.schemaVersion = 2
+    end
+    if type(db.schemaVersion) ~= "number" or db.schemaVersion < 2 then
+        db.schemaVersion = 2
     end
     return db
 end

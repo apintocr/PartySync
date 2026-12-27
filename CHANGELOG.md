@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.12 (2026-12-27)
+- **Disabled the floating Ambient Co-op Dock sync bar by default & moved live sync status/actions to the Minimap button:**
+  - Updated `Framework/Schema.lua` with `schemaVersion = 2`, `enableAmbientDock = false`, `enableShareBar = true`, `shareBarX = 32`, `shareBarY = 185`, and a one-time v1 -> v2 migration disabling the old floating dock while preserving explicit v2 user choices.
+  - Added `MinimapButton:GetSyncStatusSummary()` to tint the minimap status dot (`emerald` synced, `amber` gap/behind/combat, `crimson` diverged, hidden solo), show live sync status, role, plan, and waypoint in the tooltip, and place primary sync actions (including **Ping My Pos**) and the **Chat Share Bar** toggle at the top of the right-click menu.
+- **Added toggleable, draggable Chat Share Bar (`Plugins/ShareBar.lua`):**
+  - Compact single-row bar sized to sit neatly near chat with 7 quick share buttons (**Next**, **Quest**, **Dest**, **/way**, **Here**, **Plan**, **Push**), a draggable brand-icon grip (right-click opens the Minimap menu), and an `X` hide button.
+  - Toggleable via the Minimap right-click menu, Blizzard Settings (`Chat Share Bar`), or `/ps sharebar` (`/ps bar`).
+  - Added Suite 16 unit tests verifying schema migration, minimap status summary colors, and `ShareBarPlugin` visibility/toggle/dispatch behavior.
+
 ## v1.0.11 (2026-12-27)
 - **Slow, pre-checked quest sharing (prevents spam & redundant share prompts):**
   - Added `Platform.Group:IsUnitConnected(unit)` to skip offline party members during share checks.

@@ -76,6 +76,9 @@ function SettingsPanel:OnInit()
     AddBool(cat, "enableAmbientDock", L.OPT_DOCK, L.OPT_DOCK_TIP, function()
         if ns.AmbientDockPlugin then ns.AmbientDockPlugin:Refresh() end
     end)
+    AddBool(cat, "enableShareBar", L.OPT_SHARE_BAR, L.OPT_SHARE_BAR_TIP, function()
+        if ns.ShareBarPlugin then ns.ShareBarPlugin:Refresh() end
+    end)
     AddBool(cat, "enableTrackerBadges", L.OPT_BADGES, L.OPT_BADGES_TIP, function()
         if ns.TrackerBadgesPlugin then ns.TrackerBadgesPlugin:Refresh() end
     end)
