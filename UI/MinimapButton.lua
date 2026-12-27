@@ -30,7 +30,7 @@ function MinimapButton:GetSyncStatusSummary()
     local gapCount = g.gapCount or 0
     local divergedCount = g.divergedCount or 0
 
-    local dotColor = nil
+    local dotColor
     if combatQueued then
         dotColor = "amber"
     elseif not inParty then
