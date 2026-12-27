@@ -10,7 +10,7 @@ local Framer = {
     VERSION = "V2",
     DELIM = "^",
     MAX_BYTES = 255,
-    DEFAULT_TTL = 20,
+    DEFAULT_TTL = 45,
     STAGGER_SECONDS = 0.05,
 }
 ns.Framer = Framer

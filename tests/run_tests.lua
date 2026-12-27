@@ -566,6 +566,144 @@ do
     rawset(_G, "InCombatLockdown", prevInCombat)
 end
 
+-- Suite 10: Token-bucket priority throttle queue (v1.0.5)
+do
+    local prevCChatInfo = rawget(_G, "C_ChatInfo")
+    local prevIsInGroup = rawget(_G, "IsInGroup")
+    local prevIsInRaid = rawget(_G, "IsInRaid")
+    local prevGetTime = rawget(_G, "GetTime")
+    local prevCTimer = rawget(_G, "C_Timer")
+
+    local fakeTime = 300
+    local timers = {}
+    local sentLog = {}
+    local sendBehavior = "ok"
+    local throttleCount = 0
+
+    rawset(_G, "GetTime", function() return fakeTime end)
+    rawset(_G, "C_Timer", { After = function(_, fn) timers[#timers + 1] = fn end })
+    rawset(_G, "IsInGroup", function() return true end)
+    rawset(_G, "IsInRaid", function() return false end)
+    rawset(_G, "C_ChatInfo", {
+        IsAddonMessagePrefixRegistered = function() return true end,
+        RegisterAddonMessagePrefix = function() return 0 end,
+        SendAddonMessage = function(_, msg)
+            if sendBehavior == "throttle_twice" and throttleCount < 2 then
+                throttleCount = throttleCount + 1
+                return 3
+            elseif sendBehavior == "lockdown_once" then
+                sendBehavior = "ok"
+                return 11
+            elseif sendBehavior == "fatal" then
+                return 9
+            end
+            sentLog[#sentLog + 1] = msg
+            return 0
+        end,
+    })
+
+    LoadModule("Platform/Forever16001.lua")
+    LoadModule("Net/Router.lua")
+
+    local function ResetRouter()
+        ns.Router.stats = {
+            sent = 0, received = 0, refused = 0, retried = 0,
+            throttled = 0, coalesced = 0, dropped = 0,
+        }
+        ns.Router:OnInit()
+        timers = {}
+        sentLog = {}
+        sendBehavior = "ok"
+        throttleCount = 0
+    end
+
+    -- 1. Token-bucket burst cap (6 immediate, remaining queued & drained)
+    ResetRouter()
+    for i = 1, 8 do
+        ns.Router:Send("SYNC_ACK", { seq = i, status = "ok", detail = "d" })
+    end
+    AssertEq(#sentLog, 6, "Token bucket sends at most 6 burst frames immediately")
+    AssertEq(ns.Router:GetQueueDepth(), 2, "Remaining 2 frames queued for pacing")
+    while #timers > 0 do
+        table.remove(timers, 1)()
+    end
+    AssertEq(#sentLog, 8, "Paced pump drains all 8 frames cleanly")
+    AssertEq(ns.Router:GetQueueDepth(), 0, "Queue empty after drain")
+
+    -- 2. Priority preemption: SYNC_WP (high) beats QLOG_DATA (low)
+    ResetRouter()
+    ns.Router.tokens = 0
+    ns.Router.tokensAt = fakeTime
+    ns.Router:Send("QLOG_DATA", { ids = { 101 } })
+    ns.Router:Send("SYNC_WP", { seq = 1, title = "Go", stops = { { questID = 1, mapID = 1431, x = 0.5, y = 0.5, title = "Spot" } } })
+    AssertEq(#sentLog, 0, "Nothing sent while bucket empty")
+    fakeTime = fakeTime + 2.0
+    while #timers > 0 do
+        table.remove(timers, 1)()
+    end
+    AssertEq(#sentLog, 2, "Both queued messages sent after refill")
+    Assert(sentLog[1]:find("SYNC_WP", 1, true) ~= nil, "High-priority SYNC_WP preempts low-priority QLOG_DATA")
+    Assert(sentLog[2]:find("QLOG_DATA", 1, true) ~= nil, "Low-priority QLOG_DATA sent second")
+
+    -- 3. Coalescing: 3 queued PLAN_STATE collapse to 1 latest
+    ResetRouter()
+    ns.Router.tokens = 0
+    ns.Router.tokensAt = fakeTime
+    ns.Router:Send("PLAN_STATE", { provider = "queston", sig = "a", stop = "1/3", title = "First" })
+    ns.Router:Send("PLAN_STATE", { provider = "queston", sig = "b", stop = "2/3", title = "Second" })
+    ns.Router:Send("PLAN_STATE", { provider = "queston", sig = "c", stop = "3/3", title = "Third" })
+    AssertEq(ns.Router:GetQueueDepth(), 1, "Three queued PLAN_STATE coalesce to 1")
+    AssertEq(ns.Router.stats.coalesced, 2, "stats.coalesced counts 2 replaced snapshots")
+    fakeTime = fakeTime + 1.0
+    while #timers > 0 do
+        table.remove(timers, 1)()
+    end
+    AssertEq(#sentLog, 1, "Only coalesced PLAN_STATE sent")
+    Assert(sentLog[1]:find("Third", 1, true) ~= nil, "Coalesced PLAN_STATE keeps latest payload")
+
+    -- 4. Exponential backoff on addon_throttle (3) & reset on success
+    ResetRouter()
+    sendBehavior = "throttle_twice"
+    ns.Router:Send("SYNC_REQ", { wantPlan = true, wantWP = true })
+    AssertEq(ns.Router.stats.throttled, 1, "First throttle counted")
+    AssertEq(ns.Router.backoffStep, 1, "First throttle sets backoffStep=1")
+    local firstPause = ns.Router.pausedUntil - fakeTime
+    Assert(math.abs(firstPause - 1.2) < 0.01, "First throttle backoff is 1.2s")
+
+    table.remove(timers, 1)()
+    AssertEq(ns.Router.stats.throttled, 2, "Second throttle counted")
+    AssertEq(ns.Router.backoffStep, 2, "Second throttle escalates backoffStep=2")
+
+    table.remove(timers, 1)()
+    AssertEq(ns.Router.stats.sent, 1, "Third attempt succeeds after backoff")
+    AssertEq(ns.Router.backoffStep, 0, "Success resets backoffStep to 0")
+
+    -- 5. Lockdown (11) backoff & OnSleep clears queue
+    ResetRouter()
+    sendBehavior = "lockdown_once"
+    ns.Router:Send("SYNC_REQ", { wantPlan = true, wantWP = true })
+    AssertEq(ns.Router.stats.retried, 1, "Lockdown queues retry")
+    AssertEq(ns.Router:GetQueueDepth(), 1, "Lockdown keeps frame in queue")
+    ns.Router:OnSleep()
+    AssertEq(ns.Router:GetQueueDepth(), 0, "OnSleep clears pending TX queue")
+
+    -- 6. Fatal error drops remaining chunks of multi-chunk message
+    ResetRouter()
+    local bigCode = string.rep("A1B2C3D4E5", 45) -- 450 bytes -> multi-chunk
+    sendBehavior = "fatal"
+    local fOk, fErr = ns.Router:Send("SYNC_PLAN", { seq = 9, provider = "queston", format = "qr1", fallbackTitle = "Big", code = bigCode })
+    AssertEq(fOk, false, "Fatal error returns false")
+    AssertEq(fErr, "general_error", "Fatal error returns mapped reason")
+    AssertEq(ns.Router:GetQueueDepth(), 0, "Fatal error drops remaining queued chunks")
+    Assert(ns.Router.stats.dropped >= 1, "Fatal error counts dropped chunks")
+
+    rawset(_G, "C_ChatInfo", prevCChatInfo)
+    rawset(_G, "IsInGroup", prevIsInGroup)
+    rawset(_G, "IsInRaid", prevIsInRaid)
+    rawset(_G, "GetTime", prevGetTime)
+    rawset(_G, "C_Timer", prevCTimer)
+end
+
 print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
 if failed > 0 then
     os.exit(1)

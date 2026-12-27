@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.5 (2026-12-27)
+- **Added proactive token-bucket priority throttle queue in `Net/Router.lua`:**
+  - Respects WoW Forever `1.60.1`'s addon message throttle with a 6-token burst bucket and 1.2 tokens/sec sustained refill rate (single pump timer, `0.06s` chunk pacing gap).
+  - Three priority lanes: `high` (`SYNC_WP`, `SYNC_PLAN`, `SYNC_REQ`, `SYNC_ACK`, `SHARE_REQ`), `normal` (`HELLO_REQ`, `HELLO`, `PLAN_STATE`, `MEMBER_WP`), and `low` (`QLOG_REQ`, `QLOG_DATA`, `CHAIN_QUERY`, `CHAIN_REPLY`).
+  - Coalesces stale unstarted queued snapshots (`HELLO*`, `PLAN_STATE`, `MEMBER_WP`, `QLOG*`, `CHAIN_QUERY`) without ever cutting an in-flight multi-chunk message.
+  - Exponential backoff (`1.2s -> 2.0s -> 3.5s -> 5.0s`) on `addon_throttle` / `channel_throttle`, `5.0s` backoff on `lockdown`, per-frame retry cap (`MAX_RETRIES = 6`), queue cap (`MAX_QUEUE_SIZE = 64`), and automatic cleanup of remaining chunks on fatal error or `OnSleep()`.
+  - Increased `Framer.DEFAULT_TTL` from `20s` to `45s` for paced multi-chunk `SYNC_PLAN` transfers.
+- Enhanced `/ps diag` Router line with `throttled`, `coalesced`, `dropped`, `q` (queue depth), `tok` (tokens), and `pause` remaining.
+- Added Suite 10 unit tests covering pacing, priority preemption, coalescing, exponential backoff, fatal chunk dropping, and sleep cleanup.
+
 ## v1.0.4 (2026-12-26)
 - **Fixed QuestonForever plan sync reverting to the old plan:** `PlanDriver` previously called `planner:Follow()` synchronously immediately after `PlanRoutes:Follow(route)` / `PlanShelf:Focus()` / `ApplyRawKeys()`. In QuestonForever, `Planner:Follow()` reads `self:Shown()` (still the old plan while the new route builds asynchronously) and overwrites `charState.chosen` back to the old plan ID. Replaced `ForcePlannerFollow` with `RequestPlannerFollow` so `PlanRoutes`'s own `PLAN_CHANGED` listener applies follow once the new route is ready, and added `PrepareDungeon` / `complete:` / `next:` / `elsewhere:` support.
 - **Fixed gamepad `[ADDON_ACTION_FORBIDDEN] SetPreferredGamepadInteractTarget()` when closing Settings:**

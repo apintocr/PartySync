@@ -66,13 +66,19 @@ function SlashCommands:Handle(raw)
         PrintStatus()
         local rStats = (ns.Router and ns.Router.stats) or {}
         ns.Platform.Chat:Print(string.format(
-            "Router: prefixReg=%s (%s) | tx=%d rx=%d refused=%d retried=%d | lastErr=%s | lastRx=%s from %s (raw: %s)",
+            "Router: prefixReg=%s (%s) | tx=%d rx=%d refused=%d retried=%d throttled=%d coalesced=%d dropped=%d | q=%d tok=%.1f pause=%.1fs | lastErr=%s | lastRx=%s from %s (raw: %s)",
             tostring(ns.Router and ns.Router.prefixRegistered),
             tostring(rStats.prefixResult),
             rStats.sent or 0,
             rStats.received or 0,
             rStats.refused or 0,
             rStats.retried or 0,
+            rStats.throttled or 0,
+            rStats.coalesced or 0,
+            rStats.dropped or 0,
+            ns.Router and ns.Router:GetQueueDepth() or 0,
+            ns.Router and ns.Router:GetTokens() or 0,
+            ns.Router and ns.Router:GetPauseRemaining() or 0,
             tostring(rStats.lastError or "none"),
             tostring(rStats.lastRxType or "-"),
             tostring(rStats.lastRxSender or "-"),
