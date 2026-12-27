@@ -1645,6 +1645,7 @@ do
     -- 4. SessionService:RebuildSession suppresses duplicate STORE:session emissions
     local sessNotifies = 0
     local deferQ = {}
+    ns.EventBus:FlushCoalesced()
     ns.EventBus:SetDefer(function(fn) deferQ[#deferQ + 1] = fn end)
     ns.Store:Subscribe("session", "perf_test", function() sessNotifies = sessNotifies + 1 end)
     ns.SessionService.lastSessionSig = nil
