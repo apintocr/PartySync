@@ -19,11 +19,14 @@ function HoldUpPlugin:Check()
     if not ppCap or type(ppCap.GetQuestGroup) ~= "function" then
         return
     end
+    local planSet, scoped
+    if ns.QuestDiffService and type(ns.QuestDiffService.GetPlanScopeSet) == "function" then
+        planSet, scoped = ns.QuestDiffService:GetPlanScopeSet(false)
+    end
     local myList = ns.QuestDiffService:GetMyQuests()
     for i = 1, #myList do
         local q = myList[i]
-        local inScope = (not ns.QuestDiffService or type(ns.QuestDiffService.IsQuestInPlanScope) ~= "function")
-            or ns.QuestDiffService:IsQuestInPlanScope(q.questID)
+        local inScope = (not scoped) or (planSet and planSet[q.questID] == true)
         if inScope and q.complete and not self.announced[q.questID] then
             local group = ppCap:GetQuestGroup(q.questID)
             if group and type(group.members) == "table" then

@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.13 (2026-12-27)
+- **Performance optimizations (eliminating frame hitches, redundant QuestonForever calls, idle `OnUpdate` ticks, and store/network churn):**
+  - **Provider Memoization (`Queston/ChainDriver.lua`, `Queston/Bridge.lua`, `Questie/QuestieProvider.lua`):** Cached prerequisite DAG walks, quest titles, and starter coordinates (`STARTER_TTL = 30s`, invalidated on `CHAINS_READY` / `Detach`), and cached Questie module/DB lookups keyed by loader/DB reference.
+  - **Single-Pass Chain Analysis & O(1) Lookup (`Services/ChainService.lua`):** Eliminated double `Analyze()` inside `RefreshAnalysis()`, added O(1) `chainByQuest` index (removing fallback `Analyze()` from `GetEntryForQuest()`), deferred starter coordinate resolution while the Hub is closed (hydrating on `HubView:Show()`), consolidated refresh debounces, and added `debugprofilestop` timing stats in `/ps diag`.
+  - **Plan-Scope Caching & Deduped Quest Log Broadcasts (`Services/QuestDiffService.lua`):** Cached `GetPlanScopeSet()` (invalidated on plan/chain/pref change), hoisted plan-scope check out of `HoldUpPlugin:Check()`'s loop, and skipped duplicate `QLOG_DATA` broadcasts when quest IDs are unchanged.
+  - **Silent Unchanged Rebuilds & Presence Dedup (`Services/SessionService.lua`):** Added state signatures to skip redundant `STORE:session` / `STORE:localState` emissions and unchanged `PLAN_STATE` / `MEMBER_WP` broadcasts, and raised plan/waypoint push debounces (`1.0s` / `1.5s`).
+  - **Zero Idle `OnUpdate` & Closed-Hub Render Guards (`UI/Kit.lua`, `UI/MapWidget.lua`, `UI/HubView.lua`):** Attached horizontal scroll drag `OnUpdate` only while actively dragging, detached `MapWidget` `OnUpdate` when hidden or empty (tick raised to `0.75s`), and skipped `HubView:Render()` on non-session slice updates when closed.
+- Added Suite 17 unit tests verifying single-pass `RefreshAnalysis()`, O(1) `chainByQuest`, lazy starter skip, `BroadcastMyLog()` dedup, `GetPlanScopeSet()` TTL caching, and `RebuildSession()` noise suppression.
+
 ## v1.0.12 (2026-12-27)
 - **Disabled the floating Ambient Co-op Dock sync bar by default & moved live sync status/actions to the Minimap button:**
   - Updated `Framework/Schema.lua` with `schemaVersion = 2`, `enableAmbientDock = false`, `enableShareBar = true`, `shareBarX = 32`, `shareBarY = 185`, and a one-time v1 -> v2 migration disabling the old floating dock while preserving explicit v2 user choices.

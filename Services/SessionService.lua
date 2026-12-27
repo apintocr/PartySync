@@ -16,6 +16,10 @@ local SessionService = {
     acceptedBy = {},
     pendingOffer = nil,
     offerSeq = 0,
+    lastSessionSig = nil,
+    lastLocalSig = nil,
+    lastSentPlanSig = nil,
+    lastSentWPSig = nil,
 }
 ns.SessionService = SessionService
 
@@ -364,10 +368,61 @@ function SessionService:RebuildSession()
         m.statusLabel = lbl
     end
 
+    local wpSigLocal = localWP
+        and string.format("%d:%d:%.3f:%.3f:%s", localWP.questID or 0, localWP.mapID or 0, localWP.x or 0, localWP.y or 0, tostring(localWP.title or ""))
+        or "none"
+    local localSig = string.format("%s|%s|%s|%s|%s|%s",
+        tostring(localPlan.provider),
+        tostring(localPlan.sig),
+        tostring(localPlan.stop),
+        tostring(localPlan.title),
+        localPlan.isCatchUp and "1" or "0",
+        wpSigLocal)
+    local localQuiet = (localSig == self.lastLocalSig)
+    self.lastLocalSig = localSig
+
     ns.Store:Patch("localState", {
         plan = localPlan,
         waypoint = localWP,
-    })
+    }, localQuiet)
+
+    local mParts = {}
+    for i = 1, #order do
+        local m = members[order[i]]
+        if m then
+            local mwp = m.waypoint
+            local mp = m.plan
+            mParts[#mParts + 1] = string.format("%s:%s:%s:%s:%s:%s:%s:%d:%.3f:%.3f:%s:%s:%s",
+                tostring(m.key),
+                m.hasAddon and "1" or "0",
+                tostring(m.externalAddon or ""),
+                tostring(m.provider or ""),
+                tostring(m.syncStatus or ""),
+                tostring(mp and mp.sig or ""),
+                tostring(mp and mp.stop or ""),
+                mwp and (mwp.mapID or 0) or 0,
+                mwp and (mwp.x or 0) or 0,
+                mwp and (mwp.y or 0) or 0,
+                tostring(m.ackStatus or ""),
+                m.isSyncLeader and "1" or "0",
+                m.isTempLeader and "1" or "0")
+        end
+    end
+    local sessSig = string.format("%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s",
+        inParty and "1" or "0",
+        self:IsEffectiveSyncLeader() and "1" or "0",
+        isWowLeader and "1" or "0",
+        self:IsTempSyncLeader() and "1" or "0",
+        tostring(self.tempSyncLeader or ""),
+        tostring(self.acceptedTempLeader or ""),
+        self:CanOfferSyncLead() and "1" or "0",
+        self:IsWowLeaderWithoutAddon() and "1" or "0",
+        self.pendingOffer and (tostring(self.pendingOffer.fromKey) .. ":" .. tostring(self.pendingOffer.seq)) or "",
+        tostring(channel or ""),
+        tostring(effectiveLeaderKey or ""),
+        table.concat(mParts, ";"))
+    local sessQuiet = (sessSig == self.lastSessionSig)
+    self.lastSessionSig = sessSig
 
     ns.Store:Patch("session", {
         active = ns.Kernel:IsActive(),
@@ -384,7 +439,7 @@ function SessionService:RebuildSession()
         leaderKey = effectiveLeaderKey,
         members = members,
         memberOrder = order,
-    })
+    }, sessQuiet)
 end
 
 function SessionService:BroadcastHello()
@@ -401,15 +456,26 @@ function SessionService:BroadcastHello()
     })
 end
 
-function SessionService:BroadcastPresence(includeWP)
+function SessionService:BroadcastPresence(includeWP, force)
     if not (ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty()) then
         return
     end
     local plan = self:BuildLocalPlanState()
-    ns.Router:Send("PLAN_STATE", plan)
+    local planSig = string.format("%s|%s|%s|%s|%s",
+        tostring(plan.provider), tostring(plan.sig), tostring(plan.stop), tostring(plan.title), plan.isCatchUp and "1" or "0")
+    if force or planSig ~= self.lastSentPlanSig then
+        self.lastSentPlanSig = planSig
+        ns.Router:Send("PLAN_STATE", plan)
+    end
     if includeWP ~= false then
         local wp = self:BuildLocalWaypoint()
-        ns.Router:Send("MEMBER_WP", wp or { questID = 0, mapID = 0, x = 0, y = 0, title = "" })
+        local wpPayload = wp or { questID = 0, mapID = 0, x = 0, y = 0, title = "" }
+        local wpSig = string.format("%d:%d:%.3f:%.3f:%s",
+            wpPayload.questID or 0, wpPayload.mapID or 0, wpPayload.x or 0, wpPayload.y or 0, tostring(wpPayload.title or ""))
+        if force or wpSig ~= self.lastSentWPSig then
+            self.lastSentWPSig = wpSig
+            ns.Router:Send("MEMBER_WP", wpPayload)
+        end
     end
 end
 
@@ -671,14 +737,14 @@ function SessionService:OnWake()
     end)
 
     bus:Subscribe("PROVIDER_PLAN_CHANGED", self, function()
-        sched:Debounce("session_plan_push", 0.5, function()
+        sched:Debounce("session_plan_push", 1.0, function()
             SessionService:RebuildSession()
             SessionService:BroadcastPresence(false)
         end)
     end)
 
     bus:Subscribe("PROVIDER_WAYPOINT_CHANGED", self, function()
-        sched:Debounce("session_wp_push", 0.5, function()
+        sched:Debounce("session_wp_push", 1.5, function()
             SessionService:RebuildSession()
             SessionService:BroadcastPresence(true)
         end)
@@ -713,6 +779,10 @@ function SessionService:OnSleep()
     self.acceptedTempLeader = nil
     self.acceptedBy = {}
     self.pendingOffer = nil
+    self.lastSessionSig = nil
+    self.lastLocalSig = nil
+    self.lastSentPlanSig = nil
+    self.lastSentWPSig = nil
 end
 
 ns.Kernel:Register("SessionService", SessionService)

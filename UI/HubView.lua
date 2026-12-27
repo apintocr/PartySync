@@ -1104,7 +1104,7 @@ function HubView:Show()
             end)
         end
     end
-    if ns.ChainService then ns.ChainService:RefreshAnalysis() end
+    if ns.ChainService then ns.ChainService:RefreshAnalysis({ includeStarters = true }) end
     self:Render()
 end
 
@@ -1124,11 +1124,17 @@ end
 
 function HubView:OnInit()
     ns.Store:Subscribe("session", self, function() HubView:Render() end)
-    ns.Store:Subscribe("localState", self, function() HubView:Render() end)
-    ns.Store:Subscribe("analysis", self, function() HubView:Render() end)
+    local function RenderIfOpen()
+        local ui = ns.Store:Get("ui")
+        if ui and ui.hubOpen then
+            HubView:Render()
+        end
+    end
+    ns.Store:Subscribe("localState", self, RenderIfOpen)
+    ns.Store:Subscribe("analysis", self, RenderIfOpen)
     ns.Store:Subscribe("ui", self, function() HubView:Render() end)
-    ns.Store:Subscribe("combat", self, function() HubView:Render() end)
-    ns.Store:Subscribe("prefs", self, function() HubView:Render() end)
+    ns.Store:Subscribe("combat", self, RenderIfOpen)
+    ns.Store:Subscribe("prefs", self, RenderIfOpen)
 end
 
 ns.Kernel:Register("HubView", HubView)

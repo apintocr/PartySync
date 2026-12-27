@@ -135,6 +135,9 @@ function SlashCommands:Handle(raw)
                     tostring(m.plan and m.plan.title or "none")))
             end
         end
+        local ps = (ns.ChainService and ns.ChainService.perfStats) or {}
+        ns.Platform.Chat:Print(string.format("Perf: chainRuns=%d last=%.2fms total=%.2fms",
+            ps.runs or 0, ps.lastMs or 0, ps.totalMs or 0))
         ns.Platform.Chat:Print("Recent Logs:")
         for _, entry in ipairs(ns.Logger:GetRecent(10)) do
             ns.Platform.Chat:Print(string.format("  [%s:%s] %s", entry.level, entry.tag, entry.msg))

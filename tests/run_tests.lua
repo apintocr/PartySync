@@ -1516,6 +1516,158 @@ do
     ns.Scheduler = prevSched
 end
 
+-- Suite 17: Performance optimizations (v1.0.13)
+do
+    local prevGroup = ns.Platform.Group
+    local prevQuestLog = ns.Platform.QuestLog
+    local prevTimeNow = ns.Platform.Time.Now
+    local prevRouter = ns.Router
+
+    local clock = 100
+    ns.Platform.Time.Now = function() return clock end
+
+    local sent = {}
+    ns.Router = {
+        Send = function(_, msgType, data)
+            sent[#sent + 1] = { type = msgType, data = data }
+            return true
+        end,
+        RegisterHandler = function() end,
+        UnregisterOwner = function() end,
+        RegisterPassivePrefix = function() end,
+        UnregisterPassiveOwner = function() end,
+    }
+
+    local myList = { { questID = 50, title = "Chain Target", complete = false, pushable = true } }
+    local planIDs = { 50 }
+    local starterCalls = 0
+    local prereqCalls = 0
+
+    ns.Platform.Group = {
+        IsInParty = function() return true end,
+        IsLeader = function() return true end,
+        GetChannel = function() return "PARTY" end,
+        PlayerName = function() return "Anteryus" end,
+        ShortName = function(_, s) return s end,
+        GetUnitClass = function() return "PALADIN" end,
+        GetClassRGB = function() return 1, 0.5, 0.7 end,
+        GetPartyUnits = function()
+            return { { unit = "party1", name = "Debora", classToken = "PRIEST", isLeader = false } }
+        end,
+        IsUnitConnected = function() return true end,
+    }
+    ns.Platform.QuestLog = {
+        GetMyQuests = function()
+            local set = {}
+            for _, q in ipairs(myList) do set[q.questID] = q end
+            return myList, set
+        end,
+        GetTitle = function(_, qid) return "Q" .. tostring(qid) end,
+        IsCompleted = function() return false end,
+        IsUnitOnQuest = function() return false end,
+        IsOnQuest = function() return true end,
+        IsPushable = function() return true end,
+    }
+
+    ns.ProviderRegistry:Reset()
+    ns.ProviderRegistry:Register({
+        id = "mock_perf",
+        displayName = "Mock Perf",
+        priority = 100,
+        IsAvailable = function() return true end,
+        capabilities = {
+            plan = {
+                GetTargetQuestIDs = function() return planIDs end,
+                GetSummary = function() return { title = "Perf Plan", sig = "zone:1" } end,
+            },
+            chains = {
+                GetOrderedPrerequisites = function(_, qid)
+                    prereqCalls = prereqCalls + 1
+                    if qid == 50 then return { chainTitle = "Perf Chain", steps = { 49 } } end
+                    return nil
+                end,
+                GetStarterPoint = function(_, qid)
+                    starterCalls = starterCalls + 1
+                    return { questID = qid, mapID = 1431, x = 0.5, y = 0.5, giver = "NPC", zone = "Duskwood", title = "Q" .. qid }
+                end,
+                IsQuestCompleted = function() return false end,
+            },
+        },
+    })
+
+    LoadModule("Services/QuestDiffService.lua")
+    LoadModule("Services/ChainService.lua")
+    LoadModule("Services/SessionService.lua")
+
+    -- 1. QuestDiffService:BroadcastMyLog deduplicates unchanged quest IDs
+    sent = {}
+    AssertEq(ns.QuestDiffService:BroadcastMyLog(), true, "First BroadcastMyLog sends QLOG_DATA")
+    AssertEq(#sent, 1, "Sent 1 QLOG_DATA")
+    AssertEq(ns.QuestDiffService:BroadcastMyLog(), false, "Duplicate BroadcastMyLog skipped")
+    AssertEq(#sent, 1, "Still only 1 QLOG_DATA sent")
+    AssertEq(ns.QuestDiffService:BroadcastMyLog(true), true, "Forced BroadcastMyLog sends anyway")
+    AssertEq(#sent, 2, "Forced QLOG_DATA sent")
+    myList = {
+        { questID = 50, title = "Chain Target", complete = false, pushable = true },
+        { questID = 51, title = "New Quest", complete = false, pushable = true },
+    }
+    AssertEq(ns.QuestDiffService:BroadcastMyLog(), true, "Changed quest list sends QLOG_DATA")
+    AssertEq(#sent, 3, "3rd QLOG_DATA sent after quest change")
+
+    -- 2. GetPlanScopeSet TTL cache & invalidation
+    ns.Store:Patch("prefs", { scopeToActivePlan = true }, true)
+    ns.QuestDiffService:InvalidatePlanScopeCache()
+    prereqCalls = 0
+    ns.QuestDiffService:GetPlanScopeSet(false)
+    local callsAfterFirst = prereqCalls
+    ns.QuestDiffService:GetPlanScopeSet(false)
+    AssertEq(prereqCalls, callsAfterFirst, "GetPlanScopeSet reuses cached result within TTL")
+    ns.QuestDiffService:InvalidatePlanScopeCache()
+    ns.QuestDiffService:GetPlanScopeSet(false)
+    Assert(prereqCalls > callsAfterFirst, "InvalidatePlanScopeCache forces fresh lookup")
+
+    -- 3. ChainService:RefreshAnalysis runs Analyze ONCE & skips starters when Hub closed
+    ns.Store:Patch("ui", { hubOpen = false }, true)
+    local analyzeCount = 0
+    local origAnalyze = ns.ChainService.Analyze
+    ns.ChainService.Analyze = function(self, inc, opts)
+        analyzeCount = analyzeCount + 1
+        return origAnalyze(self, inc, opts)
+    end
+    starterCalls = 0
+    ns.ChainService:RefreshAnalysis()
+    AssertEq(analyzeCount, 1, "RefreshAnalysis executes Analyze exactly ONCE")
+    AssertEq(starterCalls, 0, "RefreshAnalysis skips starter lookups when Hub closed")
+    local entry = ns.ChainService:GetEntryForQuest(50)
+    Assert(entry ~= nil and entry.chainTitle == "Perf Chain", "O(1) chainByQuest returns chain entry")
+    AssertEq(analyzeCount, 1, "GetEntryForQuest never triggers Analyze()")
+
+    -- 4. SessionService:RebuildSession suppresses duplicate STORE:session emissions
+    local sessNotifies = 0
+    local deferQ = {}
+    ns.EventBus:SetDefer(function(fn) deferQ[#deferQ + 1] = fn end)
+    ns.Store:Subscribe("session", "perf_test", function() sessNotifies = sessNotifies + 1 end)
+    ns.SessionService.lastSessionSig = nil
+    ns.SessionService:RebuildSession()
+    while #deferQ > 0 do table.remove(deferQ, 1)() end
+    AssertEq(sessNotifies, 1, "First RebuildSession emits STORE:session")
+    ns.SessionService:RebuildSession()
+    while #deferQ > 0 do table.remove(deferQ, 1)() end
+    AssertEq(sessNotifies, 1, "Identical RebuildSession stays silent")
+    ns.SessionService.remoteAcks.debora = "ok"
+    ns.SessionService:RebuildSession()
+    while #deferQ > 0 do table.remove(deferQ, 1)() end
+    AssertEq(sessNotifies, 2, "Changed member state emits STORE:session")
+    ns.EventBus:UnsubscribeOwner("perf_test")
+    ns.EventBus:SetDefer(nil)
+
+    ns.Store:Patch("prefs", { scopeToActivePlan = false }, true)
+    ns.Platform.Group = prevGroup
+    ns.Platform.QuestLog = prevQuestLog
+    ns.Platform.Time.Now = prevTimeNow
+    ns.Router = prevRouter
+end
+
 print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
 if failed > 0 then
     os.exit(1)

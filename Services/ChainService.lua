@@ -5,6 +5,11 @@ local ChainService = {
     deps = { "EventBus", "Store", "Scheduler", "Router", "ProviderRegistry", "QuestDiffService", "SyncService" },
     remoteCompleted = {},
     lastQueryAt = 0,
+    chainByQuest = {},
+    dirty = false,
+    hydratedStarters = false,
+    lastScopePref = nil,
+    perfStats = { runs = 0, lastMs = 0, totalMs = 0 },
 }
 ns.ChainService = ChainService
 
@@ -158,11 +163,15 @@ function ChainService:Analyze(includeAligned, opts)
         return {}
     end
 
+    local o = opts or {}
+    local wantStarters = (o.includeStarters ~= false)
+    local missingStartersOnly = (o.missingStartersOnly == true)
+
     local _, mySet = ns.QuestDiffService:GetMyQuests()
     local remoteLogs = ns.QuestDiffService:GetKnownRemoteLogs()
     local actors = self:GetActors()
 
-    local targets = GetSeedQuestIDs(opts and opts.forcePlanOnly == true)
+    local targets = GetSeedQuestIDs(o.forcePlanOnly == true)
 
     local byChain = {}
     for _, targetQ in ipairs(targets) do
@@ -222,7 +231,8 @@ function ChainService:Analyze(includeAligned, opts)
                 memberStates[actor.key] = st
             end
 
-            local starter = (type(chainCap.GetStarterPoint) == "function") and chainCap:GetStarterPoint(qid) or nil
+            local needStarter = wantStarters and (not missingStartersOnly or (pos < #ordered and #neededBy > 0))
+            local starter = (needStarter and type(chainCap.GetStarterPoint) == "function") and chainCap:GetStarterPoint(qid) or nil
             local stepObj = {
                 index = pos,
                 questID = qid,
@@ -304,8 +314,11 @@ function ChainService:GetEntryForQuest(questID)
     if type(questID) ~= "number" or questID <= 0 then
         return nil
     end
+    if self.chainByQuest and self.chainByQuest[questID] then
+        return self.chainByQuest[questID]
+    end
     local analysis = ns.Store and ns.Store:Get("analysis")
-    local list = (analysis and analysis.chains) or self:Analyze(false)
+    local list = (analysis and analysis.chains) or {}
     for _, ch in ipairs(list) do
         if ch.targetQuestID == questID then
             return ch
@@ -319,7 +332,7 @@ function ChainService:GetEntryForQuest(questID)
     return nil
 end
 
-function ChainService:GetGuidedSummary()
+function ChainService:GetGuidedSummary(preGapChains, preDiff)
     local L = ns.L
     local sess = ns.Store:Get("session") or {}
     local inParty = sess.inParty == true
@@ -340,8 +353,8 @@ function ChainService:GetGuidedSummary()
     local focus = (catchCap and type(catchCap.GetFocus) == "function") and catchCap:GetFocus() or nil
     local hasCatchUp = focus ~= nil
 
-    local gapChains = self:Analyze(false)
-    local diff = ns.QuestDiffService:ComputeDiff()
+    local gapChains = preGapChains or self:Analyze(false)
+    local diff = preDiff or ns.QuestDiffService:ComputeDiff()
     local shareableCount = 0
     for _, item in ipairs(diff.missingFromParty or {}) do
         if item.pushable then shareableCount = shareableCount + 1 end
@@ -545,20 +558,70 @@ function ChainService:ExecuteGuidedSync()
     return true
 end
 
-function ChainService:RefreshAnalysis()
-    local allChains = self:Analyze(true)
+function ChainService:RefreshAnalysis(opts)
+    local pstop = rawget(_G, "debugprofilestop")
+    local t0 = (type(pstop) == "function") and pstop() or nil
+
+    local ui = ns.Store and ns.Store:Get("ui") or nil
+    local hubOpen = (ui and ui.hubOpen == true) or false
+    local includeStarters = (opts and opts.includeStarters ~= nil) and opts.includeStarters or hubOpen
+
+    local allChains = self:Analyze(true, {
+        includeStarters = includeStarters,
+        missingStartersOnly = not hubOpen,
+    })
     local gapChains = {}
+    local byQuest = {}
     for i = 1, #allChains do
-        if allChains[i].mode ~= "aligned" then
-            gapChains[#gapChains + 1] = allChains[i]
+        local ch = allChains[i]
+        local isGap = (ch.mode ~= "aligned")
+        if isGap then
+            gapChains[#gapChains + 1] = ch
+        end
+        if ch.targetQuestID and (isGap or not byQuest[ch.targetQuestID]) then
+            byQuest[ch.targetQuestID] = ch
+        end
+        for _, qid in ipairs(ch.orderedQuests or {}) do
+            if isGap or not byQuest[qid] then
+                byQuest[qid] = ch
+            end
         end
     end
+    self.chainByQuest = byQuest
+    self.dirty = false
+    self.hydratedStarters = includeStarters
+
+    local diff = ns.QuestDiffService:ComputeDiff()
     ns.Store:Patch("analysis", {
         allChains = allChains,
         chains = gapChains,
-        guided = self:GetGuidedSummary(),
+        guided = self:GetGuidedSummary(gapChains, diff),
         analyzedAt = Now(),
     })
+
+    if t0 then
+        local elapsed = pstop() - t0
+        local ps = self.perfStats
+        ps.runs = (ps.runs or 0) + 1
+        ps.lastMs = elapsed
+        ps.totalMs = (ps.totalMs or 0) + elapsed
+    end
+end
+
+function ChainService:ScheduleRefresh(delay)
+    local ui = ns.Store and ns.Store:Get("ui") or nil
+    local hubOpen = (ui and ui.hubOpen == true) or false
+    if not hubOpen then
+        self.dirty = true
+    end
+    local wait = hubOpen and (delay or 0.5) or math.max(delay or 0.5, 2.0)
+    if ns.Scheduler then
+        ns.Scheduler:Debounce("chain_analyze", wait, function()
+            ChainService:RefreshAnalysis()
+        end)
+    else
+        self:RefreshAnalysis()
+    end
 end
 
 function ChainService:OnInit()
@@ -566,6 +629,9 @@ function ChainService:OnInit()
 end
 
 function ChainService:OnWake()
+    local prefs = ns.Store and ns.Store:Get("prefs") or {}
+    self.lastScopePref = (prefs.scopeToActivePlan == true)
+
     ns.Router:RegisterHandler("CHAIN_QUERY", self, function(sender, data)
         if ns.Platform.Group:IsSelf(sender) then return end
         local completed = {}
@@ -589,37 +655,43 @@ function ChainService:OnWake()
             set[qid] = true
         end
         ChainService.remoteCompleted[key] = set
-        ChainService:RefreshAnalysis()
+        ChainService:ScheduleRefresh(0.5)
     end)
 
     ns.EventBus:Subscribe("PROVIDER_CHAINS_READY", self, function()
-        ns.Scheduler:Debounce("chain_analyze", 0.5, function()
-            ChainService:RefreshAnalysis()
-        end)
+        ChainService:ScheduleRefresh(0.5)
     end)
 
     ns.EventBus:Subscribe("PROVIDER_QUEST_CHANGED", self, function()
-        ns.Scheduler:Debounce("chain_analyze", 0.8, function()
-            ChainService:RefreshAnalysis()
-        end)
+        ChainService:ScheduleRefresh(0.8)
     end)
 
     ns.EventBus:Subscribe("STORE:session", self, function()
-        ns.Scheduler:Debounce("chain_guided", 0.3, function()
-            ChainService:RefreshAnalysis()
-        end)
+        local ui = ns.Store and ns.Store:Get("ui") or nil
+        local analysis = ns.Store and ns.Store:Get("analysis") or nil
+        if (ui and ui.hubOpen) or not (analysis and analysis.guided) then
+            ChainService:ScheduleRefresh(0.35)
+        else
+            ChainService.dirty = true
+        end
     end)
 
     ns.EventBus:Subscribe("STORE:prefs", self, function()
-        ns.Scheduler:Debounce("chain_scope", 0.2, function()
-            ChainService:RefreshAnalysis()
-        end)
+        local p = ns.Store and ns.Store:Get("prefs") or {}
+        local curScope = (p.scopeToActivePlan == true)
+        if curScope ~= ChainService.lastScopePref then
+            ChainService.lastScopePref = curScope
+            if ns.QuestDiffService and type(ns.QuestDiffService.InvalidatePlanScopeCache) == "function" then
+                ns.QuestDiffService:InvalidatePlanScopeCache()
+            end
+            ChainService:ScheduleRefresh(0.25)
+        end
     end)
 
     local chainCap = ns.ProviderRegistry:GetCapability("chains")
     if chainCap and type(chainCap.EnsureReady) == "function" then
         chainCap:EnsureReady(function()
-            ChainService:RefreshAnalysis()
+            ChainService:ScheduleRefresh(0.5)
         end)
     end
     self:RefreshAnalysis()
@@ -632,9 +704,12 @@ function ChainService:OnSleep()
     ns.Router:UnregisterOwner(self)
     ns.EventBus:UnsubscribeOwner(self)
     ns.Scheduler:Cancel("chain_analyze")
-    ns.Scheduler:Cancel("chain_guided")
+    ns.Scheduler:Cancel("chain_scope")
     ns.Scheduler:Cancel("chain_wake")
     self.remoteCompleted = {}
+    self.chainByQuest = {}
+    self.dirty = false
+    self.hydratedStarters = false
 end
 
 ns.Kernel:Register("ChainService", ChainService)

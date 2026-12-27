@@ -143,6 +143,9 @@ function Bridge:Attach(ctx)
             self.subscribed[qEvent] = true
             local topic = psTopic
             pcall(Q.RegisterCallback, Q, qEvent, self.OWNER_KEY, function()
+                if topic == "PROVIDER_CHAINS_READY" and ns.QuestonChainDriver and type(ns.QuestonChainDriver.InvalidateCache) == "function" then
+                    ns.QuestonChainDriver:InvalidateCache()
+                end
                 bus:EmitCoalesced(topic, { provider = "queston", event = qEvent })
             end)
         end
@@ -159,6 +162,9 @@ function Bridge:Detach()
                 bucket[self.OWNER_KEY] = nil
             end
         end
+    end
+    if ns.QuestonChainDriver and type(ns.QuestonChainDriver.InvalidateCache) == "function" then
+        ns.QuestonChainDriver:InvalidateCache()
     end
     self.subscribed = {}
 end

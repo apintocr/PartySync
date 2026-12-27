@@ -1,12 +1,27 @@
 local _, ns = ...
 
 -- QuestonForever Chain DAG & PartyProgress Driver.
-local ChainDriver = {}
+local ChainDriver = {
+    _prereqCache = {},
+    _starterCache = {},
+    _titleCache = {},
+    STARTER_TTL = 30,
+}
 local PartyProgressDriver = {}
 ns.QuestonChainDriver = ChainDriver
 ns.QuestonPartyProgressDriver = PartyProgressDriver
 
 local B = ns.QuestonBridge
+
+function ChainDriver:InvalidateCache()
+    self._prereqCache = {}
+    self._starterCache = {}
+    self._titleCache = {}
+end
+
+local function Now()
+    return (ns.Platform and ns.Platform.Time) and ns.Platform.Time:Now() or 0
+end
 
 local function ReadRawPrereqs(Q, questID)
     local allList, anyList = {}, {}
@@ -81,6 +96,11 @@ function ChainDriver:GetOrderedPrerequisites(questID)
     local Q = B:Get()
     if not Q or type(questID) ~= "number" or questID <= 0 then
         return nil
+    end
+
+    local cached = self._prereqCache[questID]
+    if cached then
+        return cached
     end
 
     local state = Q.QuestState
@@ -172,21 +192,34 @@ function ChainDriver:GetOrderedPrerequisites(questID)
     end
 
     if not chainTitle or chainTitle == "" then
-        local t = B:ResolveQuestTitle(questID)
+        local t = self:ResolveQuestTitle(questID)
         chainTitle = t ~= "" and t or ("Quest " .. tostring(questID))
     end
 
-    return {
+    local result = {
         chainTitle = chainTitle,
         steps = steps,
         targetQuestID = questID,
     }
+    local chainsReady = (not chains) or (type(chains.IsReady) ~= "function") or (chains:IsReady() == true)
+    if chainsReady or #steps > 0 then
+        self._prereqCache[questID] = result
+    end
+    return result
 end
 
 function ChainDriver:GetStarterPoint(questID)
     local Q = B:Get()
     if not Q or not Q.Spawns or type(questID) ~= "number" or questID <= 0 then
         return nil
+    end
+
+    local now = Now()
+    if now > 0 then
+        local cached = self._starterCache[questID]
+        if cached and (now - cached.at) < self.STARTER_TTL then
+            return cached.val or nil
+        end
     end
 
     local records
@@ -203,6 +236,9 @@ function ChainDriver:GetStarterPoint(questID)
         end
     end
     if not records then
+        if now > 0 then
+            self._starterCache[questID] = { at = now, val = false }
+        end
         return nil
     end
 
@@ -233,6 +269,9 @@ function ChainDriver:GetStarterPoint(questID)
         end
     end
     if not best then
+        if now > 0 then
+            self._starterCache[questID] = { at = now, val = false }
+        end
         return nil
     end
 
@@ -244,10 +283,10 @@ function ChainDriver:GetStarterPoint(questID)
         zoneName = ns.Platform.Map:GetMapName(best.mapID)
     end
 
-    local qTitle = B:ResolveQuestTitle(questID)
+    local qTitle = self:ResolveQuestTitle(questID)
     if qTitle == "" then qTitle = "Quest " .. tostring(questID) end
 
-    return {
+    local result = {
         questID = questID,
         mapID = best.mapID,
         x = best.x,
@@ -256,6 +295,10 @@ function ChainDriver:GetStarterPoint(questID)
         zone = zoneName,
         title = qTitle,
     }
+    if now > 0 then
+        self._starterCache[questID] = { at = now, val = result }
+    end
+    return result
 end
 
 function ChainDriver:IsQuestCompleted(questID)
@@ -263,7 +306,18 @@ function ChainDriver:IsQuestCompleted(questID)
 end
 
 function ChainDriver:ResolveQuestTitle(questID)
-    return B:ResolveQuestTitle(questID)
+    if type(questID) ~= "number" or questID <= 0 then
+        return ""
+    end
+    local cached = self._titleCache[questID]
+    if cached then
+        return cached
+    end
+    local t = B:ResolveQuestTitle(questID)
+    if t ~= "" then
+        self._titleCache[questID] = t
+    end
+    return t
 end
 
 function PartyProgressDriver:GetQuestGroup(questID)

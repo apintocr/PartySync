@@ -16,15 +16,28 @@ local function GetQuestie()
     return (type(q) == "table") and q or nil
 end
 
+local cachedLoader
+local moduleCache = {}
+
 local function ImportModule(name)
     local loader = rawget(_G, "QuestieLoader")
     if type(loader) ~= "table" or type(loader.ImportModule) ~= "function" then
         return nil
     end
+    if loader ~= cachedLoader then
+        cachedLoader = loader
+        moduleCache = {}
+    end
+    local cached = moduleCache[name]
+    if cached ~= nil then
+        return cached or nil
+    end
     local ok, mod = pcall(loader.ImportModule, loader, name)
     if ok and type(mod) == "table" then
+        moduleCache[name] = mod
         return mod
     end
+    moduleCache[name] = false
     return nil
 end
 
@@ -68,6 +81,10 @@ end
 ----------------------------------------------------------------------------
 
 local ChainsCap = {}
+local prereqDBRef
+local prereqCache = {}
+local starterDBRef
+local starterCache = {}
 
 local function QueryQuest(db, questID, field)
     if not db or type(db.QueryQuestSingle) ~= "function" then
@@ -148,6 +165,14 @@ function ChainsCap:GetOrderedPrerequisites(questID)
     if not db or type(questID) ~= "number" or questID <= 0 then
         return nil
     end
+    if db ~= prereqDBRef then
+        prereqDBRef = db
+        prereqCache = {}
+    end
+    local cached = prereqCache[questID]
+    if cached ~= nil then
+        return cached or nil
+    end
     local steps, listed, visited = {}, {}, {}
     local visits = 0
 
@@ -186,14 +211,17 @@ function ChainsCap:GetOrderedPrerequisites(questID)
 
     Walk(questID, 0)
     if #steps == 0 then
+        prereqCache[questID] = false
         return nil
     end
     local title = self:ResolveQuestTitle(questID)
-    return {
+    local result = {
         chainTitle = (title ~= "") and title or ("Quest " .. tostring(questID)),
         steps = steps,
         targetQuestID = questID,
     }
+    prereqCache[questID] = result
+    return result
 end
 
 local function FirstSpawnPoint(spawns, zoneDB)
@@ -230,8 +258,17 @@ function ChainsCap:GetStarterPoint(questID)
     if not db or not zoneDB or type(questID) ~= "number" or questID <= 0 then
         return nil
     end
+    if db ~= starterDBRef then
+        starterDBRef = db
+        starterCache = {}
+    end
+    local cached = starterCache[questID]
+    if cached ~= nil then
+        return cached or nil
+    end
     local startedBy = QueryQuest(db, questID, "startedBy")
     if type(startedBy) ~= "table" then
+        starterCache[questID] = false
         return nil
     end
     local title = self:ResolveQuestTitle(questID)
@@ -244,7 +281,7 @@ function ChainsCap:GetStarterPoint(questID)
             if okN and type(npc) == "table" and type(npc.spawns) == "table" then
                 local mapID, x, y, zoneName = FirstSpawnPoint(npc.spawns, zoneDB)
                 if mapID then
-                    return {
+                    local res = {
                         questID = questID,
                         mapID = mapID,
                         x = x,
@@ -253,6 +290,8 @@ function ChainsCap:GetStarterPoint(questID)
                         zone = zoneName,
                         title = title,
                     }
+                    starterCache[questID] = res
+                    return res
                 end
             end
         end
@@ -263,7 +302,7 @@ function ChainsCap:GetStarterPoint(questID)
             if okO and type(obj) == "table" and type(obj.spawns) == "table" then
                 local mapID, x, y, zoneName = FirstSpawnPoint(obj.spawns, zoneDB)
                 if mapID then
-                    return {
+                    local res = {
                         questID = questID,
                         mapID = mapID,
                         x = x,
@@ -272,10 +311,13 @@ function ChainsCap:GetStarterPoint(questID)
                         zone = zoneName,
                         title = title,
                     }
+                    starterCache[questID] = res
+                    return res
                 end
             end
         end
     end
+    starterCache[questID] = false
     return nil
 end
 

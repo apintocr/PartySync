@@ -6,7 +6,7 @@ local MapWidget = {}
 ns.MapWidget = MapWidget
 
 local T = ns.Tokens
-local TICK_INTERVAL = 0.4
+local TICK_INTERVAL = 0.75
 local FIT_MARGIN = 60
 
 local function Clamp(v, lo, hi)
@@ -158,6 +158,7 @@ function MapWidget:Create(parent)
             self.emptyText:Show()
             self.currentView = nil
             self.currentLayer = nil
+            self:SyncTick()
             return
         end
 
@@ -172,6 +173,7 @@ function MapWidget:Create(parent)
             self.emptyText:Show()
             self.currentView = nil
             self.currentLayer = nil
+            self:SyncTick()
             return
         end
 
@@ -212,14 +214,30 @@ function MapWidget:Create(parent)
         self.pinHalo:Show()
 
         self:UpdateMemberDots()
+        self:SyncTick()
     end
 
-    w:SetScript("OnUpdate", function(selfW, dt)
+    local function OnMapUpdate(selfW, dt)
         selfW.elapsed = (selfW.elapsed or 0) + (dt or 0)
         if selfW.elapsed >= TICK_INTERVAL then
             selfW.elapsed = 0
             selfW:UpdateMemberDots()
         end
+    end
+
+    function w:SyncTick()
+        if self.currentWP ~= nil and (type(self.IsShown) ~= "function" or self:IsShown()) then
+            self:SetScript("OnUpdate", OnMapUpdate)
+        else
+            self:SetScript("OnUpdate", nil)
+        end
+    end
+
+    w:SetScript("OnShow", function(selfW)
+        selfW:SyncTick()
+    end)
+    w:SetScript("OnHide", function(selfW)
+        selfW:SetScript("OnUpdate", nil)
     end)
 
     w:SetScript("OnSizeChanged", function(selfW)

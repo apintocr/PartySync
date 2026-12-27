@@ -5,6 +5,8 @@ local QuestDiffService = {
     deps = { "EventBus", "Store", "Scheduler", "Router", "ProviderRegistry" },
     remoteLogs = {},
     lastRequestAt = 0,
+    lastBroadcastSig = nil,
+    _planScopeCache = nil,
     SHARE_INTERVAL = 2.5,
     shareQueue = {},
     shareToken = nil,
@@ -83,7 +85,11 @@ function QuestDiffService:ResolveTitle(questID)
     return "Quest " .. tostring(questID)
 end
 
-function QuestDiffService:BroadcastMyLog()
+function QuestDiffService:InvalidatePlanScopeCache()
+    self._planScopeCache = nil
+end
+
+function QuestDiffService:BroadcastMyLog(force)
     if not (ns.Platform and ns.Platform.Group and ns.Platform.Group:IsInParty()) then
         return false
     end
@@ -92,6 +98,12 @@ function QuestDiffService:BroadcastMyLog()
     for i = 1, #list do
         ids[#ids + 1] = list[i].questID
     end
+    table.sort(ids)
+    local sig = table.concat(ids, ",")
+    if not force and sig == self.lastBroadcastSig then
+        return false
+    end
+    self.lastBroadcastSig = sig
     return ns.Router:Send("QLOG_DATA", { ids = ids })
 end
 
@@ -104,7 +116,7 @@ function QuestDiffService:RequestPartyLogs(quiet)
         return false
     end
     self.lastRequestAt = now
-    self:BroadcastMyLog()
+    self:BroadcastMyLog(true)
     ns.Router:Send("QLOG_REQ", {})
     if not quiet then
         ns.Logger:Info(ns.L.CHAT_LOGS_REFRESHED, false)
@@ -112,9 +124,20 @@ function QuestDiffService:RequestPartyLogs(quiet)
     return true
 end
 
-function QuestDiffService:GetPlanScopeSet(forcePlanOnly)
+function QuestDiffService:GetPlanScopeSet(forcePlanOnly, bypassCache)
     local prefs = (ns.Store and ns.Store:Get("prefs")) or ns.db or {}
-    if not forcePlanOnly and prefs.scopeToActivePlan ~= true then
+    local prefOn = (prefs.scopeToActivePlan == true)
+    local now = Now()
+    if not forcePlanOnly and not bypassCache and self._planScopeCache and now > 0 then
+        local c = self._planScopeCache
+        if (now - c.at) < 2.0 and c.prefOn == prefOn then
+            return c.set, c.active, c.ids
+        end
+    end
+    if not forcePlanOnly and not prefOn then
+        if now > 0 then
+            self._planScopeCache = { at = now, prefOn = false, set = nil, active = false, ids = {} }
+        end
         return nil, false, {}
     end
     local planCap = ns.ProviderRegistry and ns.ProviderRegistry:GetCapability("plan") or nil
@@ -123,6 +146,9 @@ function QuestDiffService:GetPlanScopeSet(forcePlanOnly)
     end
     local ids = planCap:GetTargetQuestIDs() or {}
     if #ids == 0 then
+        if not forcePlanOnly and now > 0 then
+            self._planScopeCache = { at = now, prefOn = prefOn, set = nil, active = false, ids = {} }
+        end
         return nil, false, {}
     end
     local planSet = {}
@@ -145,6 +171,9 @@ function QuestDiffService:GetPlanScopeSet(forcePlanOnly)
             end
         end
     end
+    if not forcePlanOnly and now > 0 then
+        self._planScopeCache = { at = now, prefOn = prefOn, set = planSet, active = true, ids = ids }
+    end
     return planSet, true, ids
 end
 
@@ -160,7 +189,7 @@ function QuestDiffService:ComputeDiff(opts)
     local myList, mySet = self:GetMyQuests()
     local remote = self:GetKnownRemoteLogs()
     local partyUnits = (ns.Platform and ns.Platform.Group) and ns.Platform.Group:GetPartyUnits() or {}
-    local planSet, scoped, planIDs = self:GetPlanScopeSet(opts and opts.forcePlanOnly == true)
+    local planSet, scoped, planIDs = self:GetPlanScopeSet(opts and opts.forcePlanOnly == true, true)
 
     local missingFromParty = {}
     local missingFromMe = {}
@@ -452,7 +481,7 @@ end
 function QuestDiffService:OnWake()
     ns.Router:RegisterHandler("QLOG_REQ", self, function(sender)
         if ns.Platform.Group:IsSelf(sender) then return end
-        QuestDiffService:BroadcastMyLog()
+        QuestDiffService:BroadcastMyLog(true)
     end)
 
     ns.Router:RegisterHandler("QLOG_DATA", self, function(sender, data)
@@ -463,7 +492,13 @@ function QuestDiffService:OnWake()
             set[qid] = true
         end
         QuestDiffService.remoteLogs[key] = set
-        QuestDiffService:ComputeDiff()
+        if Now() > 0 and ns.Scheduler then
+            ns.Scheduler:Debounce("qdiff_remote", 0.25, function()
+                QuestDiffService:ComputeDiff()
+            end)
+        else
+            QuestDiffService:ComputeDiff()
+        end
     end)
 
     ns.Router:RegisterHandler("SHARE_REQ", self, function(sender, data)
@@ -483,7 +518,16 @@ function QuestDiffService:OnWake()
         end)
     end)
 
+    ns.EventBus:Subscribe("PROVIDER_PLAN_CHANGED", self, function()
+        QuestDiffService:InvalidatePlanScopeCache()
+    end)
+
+    ns.EventBus:Subscribe("PROVIDER_CHAINS_READY", self, function()
+        QuestDiffService:InvalidatePlanScopeCache()
+    end)
+
     ns.EventBus:Subscribe("STORE:prefs", self, function()
+        QuestDiffService:InvalidatePlanScopeCache()
         ns.Scheduler:Debounce("qdiff_scope", 0.15, function()
             QuestDiffService:ComputeDiff()
         end)
@@ -518,8 +562,12 @@ function QuestDiffService:OnSleep()
     ns.Router:UnregisterOwner(self)
     ns.EventBus:UnsubscribeOwner(self)
     ns.Scheduler:Cancel("qdiff_broadcast")
+    ns.Scheduler:Cancel("qdiff_remote")
+    ns.Scheduler:Cancel("qdiff_scope")
     ns.Scheduler:Cancel("qdiff_wake")
     self.remoteLogs = {}
+    self.lastBroadcastSig = nil
+    self._planScopeCache = nil
 end
 
 ns.Kernel:Register("QuestDiffService", QuestDiffService)

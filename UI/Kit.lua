@@ -387,33 +387,14 @@ function Kit:CreateScrollViewport(parent, opts)
         scroll:EnableMouse(true)
         local dragging = false
         local startX, startScroll = 0, 0
-        function scroll:StartDrag()
-            if type(GetCursorPosition) == "function" then
-                dragging = true
-                startX = GetCursorPosition()
-                startScroll = self:GetHorizontalScroll() or 0
-            end
-        end
-        function scroll:StopDrag()
-            dragging = false
-        end
-        scroll:SetScript("OnMouseDown", function(selfScroll, button)
-            if button == "LeftButton" then
-                selfScroll:StartDrag()
-            end
-        end)
-        scroll:SetScript("OnMouseUp", function(selfScroll)
-            selfScroll:StopDrag()
-        end)
-        scroll:SetScript("OnHide", function(selfScroll)
-            selfScroll:StopDrag()
-        end)
-        scroll:SetScript("OnUpdate", function(selfScroll)
+        local function DragUpdate(selfScroll)
             if not dragging then
+                selfScroll:SetScript("OnUpdate", nil)
                 return
             end
             if type(IsMouseButtonDown) == "function" and not IsMouseButtonDown("LeftButton") then
                 dragging = false
+                selfScroll:SetScript("OnUpdate", nil)
                 return
             end
             if type(GetCursorPosition) == "function" then
@@ -425,6 +406,29 @@ function Kit:CreateScrollViewport(parent, opts)
                 selfScroll:SetHorizontalScroll(nextPos)
                 UpdateScrollBar()
             end
+        end
+        function scroll:StartDrag()
+            if type(GetCursorPosition) == "function" then
+                dragging = true
+                startX = GetCursorPosition()
+                startScroll = self:GetHorizontalScroll() or 0
+                self:SetScript("OnUpdate", DragUpdate)
+            end
+        end
+        function scroll:StopDrag()
+            dragging = false
+            self:SetScript("OnUpdate", nil)
+        end
+        scroll:SetScript("OnMouseDown", function(selfScroll, button)
+            if button == "LeftButton" then
+                selfScroll:StartDrag()
+            end
+        end)
+        scroll:SetScript("OnMouseUp", function(selfScroll)
+            selfScroll:StopDrag()
+        end)
+        scroll:SetScript("OnHide", function(selfScroll)
+            selfScroll:StopDrag()
         end)
     end
 
