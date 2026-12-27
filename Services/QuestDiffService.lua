@@ -429,11 +429,12 @@ function QuestDiffService:ShareAllPushable()
     local token = {}
     self.shareToken = token
     self.shareQueue = queue
-    if #queue > 1 then
-        ns.Logger:Info(string.format(ns.L.CHAT_SHARED_QUEUED, #queue, self.SHARE_INTERVAL or 2.5), false)
+    local total = #queue
+    if total > 1 then
+        ns.Logger:Info(string.format(ns.L.CHAT_SHARED_QUEUED, total, self.SHARE_INTERVAL or 2.5), false)
     end
     self:PumpShareQueue(token)
-    return #queue
+    return total
 end
 
 function QuestDiffService:AskToShare(questID)
