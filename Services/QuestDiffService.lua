@@ -35,14 +35,31 @@ function QuestDiffService:GetKnownRemoteLogs()
         end
     end
 
-    local ppCap = ns.ProviderRegistry and ns.ProviderRegistry:GetCapability("partyProgress") or nil
-    if ppCap and type(ppCap.GetKnownRemoteQuests) == "function" then
-        local known = ppCap:GetKnownRemoteQuests() or {}
-        for name, qset in pairs(known) do
-            merged[name] = merged[name] or {}
-            for qid, val in pairs(qset) do
-                if merged[name][qid] == nil then
-                    merged[name][qid] = val
+    if ns.ProviderRegistry and type(ns.ProviderRegistry.GetAllCapabilities) == "function" then
+        for _, entry in ipairs(ns.ProviderRegistry:GetAllCapabilities("partyProgress")) do
+            local ppCap = entry.cap
+            if ppCap and type(ppCap.GetKnownRemoteQuests) == "function" then
+                local known = ppCap:GetKnownRemoteQuests() or {}
+                for name, qset in pairs(known) do
+                    merged[name] = merged[name] or {}
+                    for qid, val in pairs(qset) do
+                        if merged[name][qid] == nil then
+                            merged[name][qid] = val
+                        end
+                    end
+                end
+            end
+        end
+    elseif ns.ProviderRegistry then
+        local ppCap = ns.ProviderRegistry:GetCapability("partyProgress")
+        if ppCap and type(ppCap.GetKnownRemoteQuests) == "function" then
+            local known = ppCap:GetKnownRemoteQuests() or {}
+            for name, qset in pairs(known) do
+                merged[name] = merged[name] or {}
+                for qid, val in pairs(qset) do
+                    if merged[name][qid] == nil then
+                        merged[name][qid] = val
+                    end
                 end
             end
         end

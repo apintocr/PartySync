@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.9 (2026-12-27)
+- **Added Questie compatibility (both for Questie-only teammates without PartySync and local Questie users):**
+  - New `Providers/Questie/QuestieProvider.lua` (priority `60`, below QuestonForever `100` and above NativeFallback `10`) implementing `partyProgress` (reads `QuestieComms.remoteQuestLogs`), `chains` (`QuestieDB` prereqs + starter NPC/Object coordinates converted from 0–100 to 0–1), and `waypoint` (`Questie.API.SetFocusQuest` + native map pins).
+  - Added `ProviderRegistry:GetAllCapabilities()` so `QuestDiffService` merges remote quest logs from **all** available providers (QuestonForever + Questie).
+  - Upgraded `Platform.QuestLog:GetQuestLink(questID, fallbackTitle)` to emit WoW Forever `16001`'s verified native level-0 quest link (`|cffffff00|Hquest:<id>:0|h[<title>]|h|r`) when Blizzard's `GetQuestLink` returns `nil` (pickup/pre-quests not in log), so Questie's `ChatFilter` upgrades it into an interactive Questie link and no-addon players can still click it.
+  - Added **Next Step (Questie /way + Pin)** (`/ps way`) in the Minimap right-click **Share to Party Chat** submenu (zero new UI frames, zero automatic chat spam).
+  - Added passive read-only prefix detection in `Net/Router.lua` (`RegisterPassivePrefix`) so teammates running **Questie** or **Queston** without PartySync are labeled `"Questie - Chat links"` / `"Queston - No PartySync"` instead of `"No Addon"`.
+- Added Suite 13 unit tests covering level-0 fallback quest links, `/way` sharing, passive `"questie"` peer detection, and `QuestieProvider`.
+
 ## v1.0.8 (2026-12-27)
 - **Added manual no-addon Party Chat Assist (Minimap right-click submenu + slash commands, zero new UI frames, zero automatic chat spam):**
   - New `Services/PartyChatAssistService.lua` supporting:

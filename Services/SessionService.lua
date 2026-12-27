@@ -9,6 +9,7 @@ local SessionService = {
     remoteWaypoints = {},
     remoteAcks = {},
     answeredAt = {},
+    externalAddons = {},
     lastLeaderWP = nil,
     tempSyncLeader = nil,
     acceptedTempLeader = nil,
@@ -77,6 +78,11 @@ function SessionService:ComputeSyncStatus(member, leaderPlan)
         return "synced", ns.L.STATUS_LEADER_SYNCED
     end
     if not member.isSelf and not member.hasAddon then
+        if member.externalAddon == "questie" then
+            return "fallback", ns.L.STATUS_QUESTIE_ONLY
+        elseif member.externalAddon == "queston" then
+            return "fallback", ns.L.STATUS_QUESTON_ONLY
+        end
         return "unknown", ns.L.STATUS_NO_ADDON
     end
     local planProv = member.plan and member.plan.provider or (member.provider or "native")
@@ -294,8 +300,23 @@ function SessionService:RebuildSession()
             local info = self.remoteInfo[lk]
             local rPlan = self.remotePlans[lk]
             local rWP = self.remoteWaypoints[lk]
-            local provId = (info and info.planProvider) or (rPlan and rPlan.provider) or "native"
-            local provName = (provId == "queston") and "Queston Forever" or ((provId == "native") and "Native Fallback" or provId)
+            local hasAddon = info ~= nil or rPlan ~= nil or rWP ~= nil
+            local extAddon = self.externalAddons[lk]
+            local provId = (info and info.planProvider) or (rPlan and rPlan.provider) or extAddon or "native"
+            local provName
+            if not hasAddon and extAddon == "questie" then
+                provName = "Questie (no PartySync)"
+            elseif not hasAddon and extAddon == "queston" then
+                provName = "Queston (no PartySync)"
+            elseif provId == "queston" then
+                provName = "Queston Forever"
+            elseif provId == "questie" then
+                provName = "Questie"
+            elseif provId == "native" then
+                provName = "Native Fallback"
+            else
+                provName = provId
+            end
 
             members[key] = {
                 key = key,
@@ -305,7 +326,8 @@ function SessionService:RebuildSession()
                 className = u.className,
                 isSelf = false,
                 isLeader = u.isLeader,
-                hasAddon = info ~= nil or rPlan ~= nil or rWP ~= nil,
+                hasAddon = hasAddon,
+                externalAddon = extAddon,
                 version = info and info.ver or nil,
                 caps = info and info.caps or "",
                 provider = provId,
@@ -620,6 +642,26 @@ function SessionService:OnWake()
         end
     end)
 
+    -- Passive read-only detection of teammates running Questie or Queston without PartySync
+    if type(ns.Router.RegisterPassivePrefix) == "function" then
+        ns.Router:RegisterPassivePrefix("questie", self, function(sender)
+            if ns.Platform.Group:IsSelf(sender) then return end
+            local lk = KeyOf(sender)
+            if SessionService.externalAddons[lk] ~= "questie" then
+                SessionService.externalAddons[lk] = "questie"
+                SessionService:RebuildSession()
+            end
+        end)
+        ns.Router:RegisterPassivePrefix("QuestonPQ", self, function(sender)
+            if ns.Platform.Group:IsSelf(sender) then return end
+            local lk = KeyOf(sender)
+            if SessionService.externalAddons[lk] ~= "queston" then
+                SessionService.externalAddons[lk] = "queston"
+                SessionService:RebuildSession()
+            end
+        end)
+    end
+
     bus:Subscribe("GROUP_CHANGED", self, function()
         SessionService:RebuildSession()
         sched:Debounce("session_hello", 0.8, function()
@@ -651,6 +693,9 @@ end
 
 function SessionService:OnSleep()
     ns.Router:UnregisterOwner(self)
+    if type(ns.Router.UnregisterPassiveOwner) == "function" then
+        ns.Router:UnregisterPassiveOwner(self)
+    end
     ns.EventBus:UnsubscribeOwner(self)
     ns.Scheduler:Cancel("session_hello")
     ns.Scheduler:Cancel("session_hello_retry")
@@ -662,6 +707,7 @@ function SessionService:OnSleep()
     self.remoteWaypoints = {}
     self.remoteAcks = {}
     self.answeredAt = {}
+    self.externalAddons = {}
     self.lastLeaderWP = nil
     self.tempSyncLeader = nil
     self.acceptedTempLeader = nil

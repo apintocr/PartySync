@@ -41,6 +41,8 @@ function SlashCommands:Handle(raw)
         if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareNextQuest() end
     elseif cmd == "sharedest" then
         if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareNextDestination() end
+    elseif cmd == "way" then
+        if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareQuestieWay() end
     elseif cmd == "sharepos" then
         if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareMyLocation() end
     elseif cmd == "map" then
@@ -110,11 +112,12 @@ function SlashCommands:Handle(raw)
         for _, key in ipairs(sess.memberOrder or {}) do
             local m = sess.members and sess.members[key]
             if m then
-                ns.Platform.Chat:Print(string.format("  [%s] %s | addon=%s ver=%s | prov=%s | status=%s | plan=%s",
+                ns.Platform.Chat:Print(string.format("  [%s] %s | addon=%s ver=%s%s | prov=%s | status=%s | plan=%s",
                     m.isLeader and "L" or "M",
                     m.name,
                     m.hasAddon and "yes" or "NO",
                     tostring(m.version or "-"),
+                    m.externalAddon and (" ext=" .. tostring(m.externalAddon)) or "",
                     tostring(m.provider),
                     tostring(m.syncStatus),
                     tostring(m.plan and m.plan.title or "none")))

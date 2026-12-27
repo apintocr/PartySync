@@ -49,6 +49,7 @@ local Router = {
     MAX_RETRIES = 6,
     MAX_QUEUE_SIZE = 64,
     handlers = {},
+    passiveHandlers = {},
     reassembler = nil,
     nextMsgId = 1,
     eventFrame = nil,
@@ -363,8 +364,31 @@ function Router:OnInit()
     self:EnsurePrefix()
 end
 
+function Router:RegisterPassivePrefix(prefix, owner, fn)
+    if type(prefix) ~= "string" or prefix == "" or owner == nil or type(fn) ~= "function" then
+        return false
+    end
+    self.passiveHandlers[prefix] = self.passiveHandlers[prefix] or {}
+    self.passiveHandlers[prefix][owner] = fn
+    if ns.Platform and ns.Platform.Chat and type(ns.Platform.Chat.RegisterPrefix) == "function" then
+        ns.Platform.Chat:RegisterPrefix(prefix)
+    end
+    return true
+end
+
+function Router:UnregisterPassiveOwner(owner)
+    for _, bucket in pairs(self.passiveHandlers) do
+        bucket[owner] = nil
+    end
+end
+
 function Router:OnWake()
     self:EnsurePrefix()
+    if ns.Platform and ns.Platform.Chat and type(ns.Platform.Chat.RegisterPrefix) == "function" then
+        for prefix in pairs(self.passiveHandlers) do
+            ns.Platform.Chat:RegisterPrefix(prefix)
+        end
+    end
     if not self.eventFrame and type(CreateFrame) == "function" then
         local f = CreateFrame("Frame")
         self.eventFrame = f
@@ -430,6 +454,15 @@ function Router:OnAddonMessage(prefix, rawFrame, channel, sender, isLoopback)
         end
     end
     if prefix ~= ns.Framer.PREFIX then
+        local passive = self.passiveHandlers[prefix]
+        if passive then
+            for owner, fn in pairs(passive) do
+                local ok, pErr = pcall(fn, sender, channel, rawFrame)
+                if not ok and ns.Logger then
+                    ns.Logger:Debug("PASSIVE-ERR", string.format("%s (%s): %s", tostring(prefix), tostring(owner), tostring(pErr)))
+                end
+            end
+        end
         return
     end
     local senderKey = tostring(sender or "unknown")

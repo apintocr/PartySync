@@ -964,6 +964,166 @@ do
     ns.Platform.QuestLog = prevQuestLog
 end
 
+-- Suite 13: Questie compatibility & QuestieProvider (v1.0.9)
+do
+    local prevCChatInfo = rawget(_G, "C_ChatInfo")
+    local prevCMap = rawget(_G, "C_Map")
+    local prevCSuperTrack = rawget(_G, "C_SuperTrack")
+    local prevUiMapPoint = rawget(_G, "UiMapPoint")
+    local prevGetQuestLink = rawget(_G, "GetQuestLink")
+    local prevIsInGroup = rawget(_G, "IsInGroup")
+    local prevIsInRaid = rawget(_G, "IsInRaid")
+    local prevUnitExists = rawget(_G, "UnitExists")
+    local prevUnitIsGroupLeader = rawget(_G, "UnitIsGroupLeader")
+    local prevUnitFullName = rawget(_G, "UnitFullName")
+    local prevUnitClass = rawget(_G, "UnitClass")
+    local prevQuestie = rawget(_G, "Questie")
+    local prevQuestieLoader = rawget(_G, "QuestieLoader")
+
+    local chatSent = {}
+    local pinsSet = {}
+    local focusedQuest = nil
+
+    rawset(_G, "IsInGroup", function() return true end)
+    rawset(_G, "IsInRaid", function() return false end)
+    rawset(_G, "UnitExists", function(u) return u == "player" or u == "party1" end)
+    rawset(_G, "UnitIsGroupLeader", function(u) return u == "player" end)
+    rawset(_G, "UnitClass", function() return "Mage", "MAGE" end)
+    rawset(_G, "UnitFullName", function(u)
+        if u == "player" then return "Anteryus", "Moonlight" end
+        if u == "party1" then return "QBuddy", "Moonlight" end
+        return nil
+    end)
+    rawset(_G, "GetQuestLink", function() return nil end) -- simulate quest NOT in log
+    rawset(_G, "C_ChatInfo", {
+        IsAddonMessagePrefixRegistered = function() return true end,
+        RegisterAddonMessagePrefix = function() return 0 end,
+        SendChatMessage = function(msg, chan)
+            chatSent[#chatSent + 1] = { msg = msg, chan = chan }
+        end,
+        SendAddonMessage = function() return 0 end,
+    })
+    rawset(_G, "UiMapPoint", {
+        CreateFromCoordinates = function(m, x, y) return { uiMapID = m, x = x, y = y } end,
+    })
+    rawset(_G, "C_SuperTrack", { SetSuperTrackedUserWaypoint = function() end })
+    rawset(_G, "C_Map", {
+        CanSetUserWaypointOnMap = function() return true end,
+        SetUserWaypoint = function(pt) pinsSet[#pinsSet + 1] = pt; return true end,
+        GetUserWaypoint = function() return nil end,
+        GetUserWaypointHyperlink = function() return "|cffffff00|Hworldmap:1431:7300:4600|h[Map Pin]|h|r" end,
+        GetMapInfo = function(m) return { name = (m == 1431) and "Duskwood" or ("Map " .. tostring(m)) } end,
+    })
+
+    LoadModule("Platform/Forever16001.lua")
+
+    -- 1. Forever level-0 fallback quest link sanitizes illegal chars
+    local lvl0 = ns.Platform.QuestLog:GetQuestLink(66, "The Legend [of] |Stalvan")
+    AssertEq(lvl0, "|cffffff00|Hquest:66:0|h[The Legend of Stalvan]|h|r", "Fallback emits sanitized Forever level-0 quest link")
+
+    -- 2. Mock Questie & QuestieLoader
+    local mockModules = {
+        QuestieComms = {
+            remoteQuestLogs = {
+                [66] = { ["QBuddy-Moonlight"] = { [1] = { finished = false } } },
+            },
+        },
+        QuestieDB = {
+            QueryQuestSingle = function(qid, field)
+                if qid == 66 and field == "name" then return "The Legend of Stalvan" end
+                if qid == 65 and field == "name" then return "Stalvan Pt 2" end
+                if qid == 66 and field == "preQuestGroup" then return { 65 } end
+                if qid == 66 and field == "startedBy" then return { { 267 } } end
+                return nil
+            end,
+            GetNPC = function(_, id)
+                if id == 267 then
+                    return { name = "Clerk Daltry", spawns = { [10] = { { 73.0, 46.0 } } } }
+                end
+                return nil
+            end,
+        },
+        ZoneDB = {
+            GetUiMapIdByAreaId = function(_, areaId) return (areaId == 10) and 1431 or nil end,
+            GetZoneName = function(areaId) return (areaId == 10) and "Duskwood" or "" end,
+        },
+    }
+    rawset(_G, "Questie", {
+        db = { char = { TrackerFocus = 66 } },
+        API = {
+            SetFocusQuest = function(qid)
+                focusedQuest = qid
+                return true
+            end,
+        },
+    })
+    rawset(_G, "QuestieLoader", {
+        ImportModule = function(_, name) return mockModules[name] end,
+    })
+
+    ns.ProviderRegistry:Reset()
+    LoadModule("Providers/Questie/QuestieProvider.lua")
+    Assert(ns.QuestieProvider:IsAvailable() == true, "QuestieProvider available when Questie globals exist")
+
+    -- partyProgress
+    local ppCap = ns.ProviderRegistry:GetCapability("partyProgress")
+    local remote = ppCap:GetKnownRemoteQuests()
+    Assert(remote.QBuddy and remote.QBuddy[66] == true, "QuestieProvider reads QuestieComms.remoteQuestLogs")
+
+    -- chains & starter conversion (0-100 -> 0-1)
+    local chCap = ns.ProviderRegistry:GetCapability("chains")
+    local ordered = chCap:GetOrderedPrerequisites(66)
+    Assert(ordered ~= nil and ordered.steps[1] == 65, "QuestieProvider walks preQuestGroup")
+    local starter = chCap:GetStarterPoint(66)
+    Assert(starter ~= nil and starter.mapID == 1431, "QuestieProvider maps areaId to uiMapID")
+    Assert(math.abs(starter.x - 0.73) < 0.001 and math.abs(starter.y - 0.46) < 0.001, "QuestieProvider converts 0-100 coords to 0-1")
+
+    -- waypoint capture & focus
+    local wpCap = ns.ProviderRegistry:GetCapability("waypoint")
+    local captured = wpCap:Capture()
+    Assert(captured ~= nil and captured.questID == 66 and captured.mapID == 1431, "QuestieProvider captures TrackerFocus waypoint")
+    ns.Platform.QuestLog.IsOnQuest = function() return true end
+    local okFocus = wpCap:FocusQuest(66)
+    AssertEq(okFocus, true, "QuestieProvider FocusQuest succeeds")
+    AssertEq(focusedQuest, 66, "QuestieProvider calls Questie.API.SetFocusQuest")
+
+    -- 3. ShareQuestieWay posts /way + level-0 quest link + map pin link
+    chatSent, pinsSet = {}, {}
+    local okWay = ns.PartyChatAssistService:ShareQuestieWay()
+    AssertEq(okWay, true, "ShareQuestieWay posts to PARTY")
+    AssertEq(#pinsSet, 1, "ShareQuestieWay drops map pin")
+    Assert(chatSent[1].msg:find("/way Duskwood 73.0 46.0", 1, true) ~= nil, "Includes Questie/TomTom /way command")
+    Assert(chatSent[1].msg:find("Hquest:66:0", 1, true) ~= nil, "Includes Forever level-0 quest link")
+    Assert(chatSent[1].msg:find("Hworldmap:1431", 1, true) ~= nil, "Includes clickable map pin link")
+
+    -- 4. Passive "questie" prefix detection labels teammate without PartySync
+    LoadModule("Net/Router.lua")
+    LoadModule("Services/SessionService.lua")
+    ns.Router:OnInit()
+    ns.Kernel.active = true
+    ns.SessionService:OnSleep()
+    ns.SessionService:OnWake()
+    ns.Router:OnAddonMessage("questie", "dummy", "PARTY", "QBuddy Moonlight", false)
+    local sess = ns.Store:Get("session")
+    Assert(sess.members.QBuddy ~= nil, "QBuddy exists in session")
+    AssertEq(sess.members.QBuddy.externalAddon, "questie", "Passive questie msg marks externalAddon='questie'")
+    AssertEq(sess.members.QBuddy.statusLabel, "Questie - Chat links", "QBuddy labeled Questie - Chat links")
+
+    rawset(_G, "C_ChatInfo", prevCChatInfo)
+    rawset(_G, "C_Map", prevCMap)
+    rawset(_G, "C_SuperTrack", prevCSuperTrack)
+    rawset(_G, "UiMapPoint", prevUiMapPoint)
+    rawset(_G, "GetQuestLink", prevGetQuestLink)
+    rawset(_G, "IsInGroup", prevIsInGroup)
+    rawset(_G, "IsInRaid", prevIsInRaid)
+    rawset(_G, "UnitExists", prevUnitExists)
+    rawset(_G, "UnitIsGroupLeader", prevUnitIsGroupLeader)
+    rawset(_G, "UnitFullName", prevUnitFullName)
+    rawset(_G, "UnitClass", prevUnitClass)
+    rawset(_G, "Questie", prevQuestie)
+    rawset(_G, "QuestieLoader", prevQuestieLoader)
+end
+
 print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
 if failed > 0 then
     os.exit(1)

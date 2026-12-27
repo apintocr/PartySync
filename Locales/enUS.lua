@@ -41,6 +41,8 @@ local L = {
     STATUS_DIVERGED = "Different plan",
     STATUS_FALLBACK = "WP Only (Native)",
     STATUS_NO_ADDON = "No addon",
+    STATUS_QUESTIE_ONLY = "Questie - Chat links",
+    STATUS_QUESTON_ONLY = "Queston - No PartySync",
     STATUS_UNKNOWN = "Awaiting status",
 
     -- Portrait Tooltip
@@ -206,6 +208,7 @@ local L = {
     MENU_CHAT_NEXT_ALL = "Next Quest & Destination + Pin",
     MENU_CHAT_NEXT_QUEST = "Next Quest (Link) + Pin",
     MENU_CHAT_NEXT_DEST = "Next Destination + Pin",
+    MENU_CHAT_QUESTIE_WAY = "Next Step (Questie /way + Pin)",
     MENU_CHAT_MY_POS = "My Current Location + Pin",
     MENU_CHAT_SHARE_PUSHABLE = "Share Missing Quests (Native)",
     MENU_CHAT_MISSING_QUESTS = "Post Missing Quests to Chat",

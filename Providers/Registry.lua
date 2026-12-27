@@ -89,6 +89,17 @@ function ProviderRegistry:GetCapability(capName)
     return nil, nil
 end
 
+function ProviderRegistry:GetAllCapabilities(capName)
+    local out = {}
+    for i = 1, #self.order do
+        local p = self.providers[self.order[i]]
+        if self:IsAvailable(p) and type(p.capabilities) == "table" and type(p.capabilities[capName]) == "table" then
+            out[#out + 1] = { cap = p.capabilities[capName], provider = p }
+        end
+    end
+    return out
+end
+
 function ProviderRegistry:GetProviderById(id)
     local p = id and self.providers[id] or nil
     if p and self:IsAvailable(p) then

@@ -67,6 +67,9 @@ function MinimapButton:OpenMenu(owner)
             shareMenu:CreateButton(L.MENU_CHAT_NEXT_DEST, function()
                 if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareNextDestination() end
             end)
+            shareMenu:CreateButton(L.MENU_CHAT_QUESTIE_WAY, function()
+                if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareQuestieWay() end
+            end)
             shareMenu:CreateButton(L.MENU_CHAT_MY_POS, function()
                 if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareMyLocation() end
             end)

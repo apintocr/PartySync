@@ -404,15 +404,27 @@ function Platform.QuestLog:GetTitle(questID)
     return ""
 end
 
-function Platform.QuestLog:GetQuestLink(questID)
+function Platform.QuestLog:GetQuestLink(questID, fallbackTitle)
     if type(questID) ~= "number" or questID <= 0 then
         return nil
     end
+    local qid = math.floor(questID)
     local fn = rawget(_G, "GetQuestLink")
     if type(fn) == "function" then
-        local ok, link = pcall(fn, questID)
+        local ok, link = pcall(fn, qid)
         if ok and type(link) == "string" and link ~= "" then
             return link
+        end
+    end
+    -- WoW Forever 16001 verified native level-0 quest link format (QuestieLink.BuildNativeLink):
+    -- clickable for no-addon players and upgraded by Questie's ChatFilter for Questie users.
+    if type(fallbackTitle) == "string" and fallbackTitle ~= "" then
+        local safe = fallbackTitle:gsub("[\r\n\t|%[%]]", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        if #safe > 60 then
+            safe = safe:sub(1, 60)
+        end
+        if safe ~= "" then
+            return "|cffffff00|Hquest:" .. tostring(qid) .. ":0|h[" .. safe .. "]|h|r"
         end
     end
     return nil

@@ -131,7 +131,7 @@ function PartyChatAssistService:ResolveNextQuest(dest)
     end
 
     local link = (ns.Platform and ns.Platform.QuestLog and type(ns.Platform.QuestLog.GetQuestLink) == "function")
-        and ns.Platform.QuestLog:GetQuestLink(questID)
+        and ns.Platform.QuestLog:GetQuestLink(questID, title)
         or nil
 
     return {
@@ -299,6 +299,39 @@ function PartyChatAssistService:ShareMyLocation()
     return self:DeliverPartyChat(msg)
 end
 
+function PartyChatAssistService:ShareQuestieWay()
+    local dest = self:ResolveDestination(true)
+    local quest = self:ResolveNextQuest(dest)
+    if (not dest or (dest.mapID or 0) <= 0) and quest then
+        local chainCap = ns.ProviderRegistry and ns.ProviderRegistry:GetCapability("chains") or nil
+        if chainCap and type(chainCap.GetStarterPoint) == "function" then
+            local st = chainCap:GetStarterPoint(quest.questID)
+            if st and (tonumber(st.mapID) or 0) > 0 then
+                dest = {
+                    questID = quest.questID,
+                    mapID = math.floor(tonumber(st.mapID)),
+                    x = tonumber(st.x) or 0,
+                    y = tonumber(st.y) or 0,
+                    title = TrimText(st.giver ~= "" and st.giver or quest.title, 60),
+                    zoneName = TrimText(st.zone or "", 48),
+                }
+            end
+        end
+    end
+    if not dest or (dest.mapID or 0) <= 0 then
+        if ns.Logger then ns.Logger:Warn(ns.L.CHAT_NO_WP) end
+        return false, "no_destination"
+    end
+
+    local pinLink, zone = self:DropPinAndGetLink(dest)
+    local coordsPlain = string.format("%.1f %.1f", (dest.x or 0) * 100, (dest.y or 0) * 100)
+    local label = (dest.title ~= "" and zone and dest.title:lower() ~= zone:lower()) and (" " .. dest.title) or ""
+    local wayCmd = string.format("/way %s %s%s", tostring(zone or ""), coordsPlain, label)
+    local prefix = quest and (quest.display .. " -> ") or ""
+    local msg = AssembleSafeChatLine(prefix, { wayCmd }, pinLink and { pinLink } or nil)
+    return self:DeliverPartyChat(msg)
+end
+
 function PartyChatAssistService:ShareMissingQuestsToChat()
     if not (ns.QuestDiffService and type(ns.QuestDiffService.ComputeDiff) == "function") then
         return false, "no_diff_service"
@@ -315,10 +348,11 @@ function PartyChatAssistService:ShareMissingQuestsToChat()
     local running = #prefix
     for i = 1, #missing do
         local item = missing[i]
+        local qTitle = item.title or ("Quest " .. tostring(item.questID))
         local link = (ns.Platform and ns.Platform.QuestLog and type(ns.Platform.QuestLog.GetQuestLink) == "function")
-            and ns.Platform.QuestLog:GetQuestLink(item.questID)
+            and ns.Platform.QuestLog:GetQuestLink(item.questID, qTitle)
             or nil
-        local tok = link or ("[" .. TrimText(item.title or ("Quest " .. tostring(item.questID)), 48) .. "]")
+        local tok = link or ("[" .. TrimText(qTitle, 48) .. "]")
         local sep = (#chosen > 0) and 2 or 0
         if (running + sep + #tok) <= (MAX_CHAT_BYTES - 12) then
             chosen[#chosen + 1] = tok
