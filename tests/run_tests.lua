@@ -1399,6 +1399,7 @@ do
     AssertEq(#pushed, 0, "ShareQuest not called when already completed")
 
     -- 4. ShareAllPushable pushes 1 immediately, paces next at SHARE_INTERVAL, and re-checks live
+    unitOnQuestMap = {}
     ns.ChainService = { remoteCompleted = {} }
     pushed, timers = {}, {}
     local queued = ns.QuestDiffService:ShareAllPushable()
