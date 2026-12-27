@@ -251,10 +251,10 @@ function Kit:CreatePortraitBadge(parent, size)
     dot:SetTexture(T.MEDIA.beadDot)
     f.statusDot = dot
 
-    local star = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    local star = f:CreateTexture(nil, "OVERLAY")
+    star:SetSize(12, 12)
     star:SetPoint("TOPLEFT", f, "TOPLEFT", -2, 2)
-    star:SetText("★")
-    T:Text(star, "gold")
+    star:SetTexture("Interface\\GroupFrame\\UI-Group-LeaderIcon")
     star:Hide()
     f.star = star
 
@@ -271,7 +271,7 @@ function Kit:CreatePortraitBadge(parent, size)
         end
         local sTok = T:StatusToken(member.syncStatus)
         T:Tint(self.statusDot, sTok, 1)
-        if member.isLeader then
+        if member.isSyncLeader or member.isLeader then
             self.star:Show()
         else
             self.star:Hide()
@@ -442,11 +442,20 @@ function Kit:CreateResizeGrip(frame, corner, onStop)
     grip:SetPoint(pt, frame, pt, 0, 0)
     grip:SetFrameLevel((frame:GetFrameLevel() or 1) + 12)
 
-    local glyph = grip:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    glyph:SetPoint("CENTER", grip, "CENTER", 0, 0)
-    glyph:SetText(pt == "BOTTOMLEFT" and "◣" or "◢")
-    T:Text(glyph, "brassBright", 0.85)
-    grip.glyph = glyph
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+
+    local function ApplyCornerTexCoord(btn, cornerKey)
+        local left, right = (cornerKey == "BOTTOMLEFT") and 1 or 0, (cornerKey == "BOTTOMLEFT") and 0 or 1
+        local nTex = btn:GetNormalTexture()
+        local hTex = btn:GetHighlightTexture()
+        local pTex = btn:GetPushedTexture()
+        if nTex then nTex:SetTexCoord(left, right, 0, 1) end
+        if hTex then hTex:SetTexCoord(left, right, 0, 1) end
+        if pTex then pTex:SetTexCoord(left, right, 0, 1) end
+    end
+    ApplyCornerTexCoord(grip, pt)
 
     grip:SetScript("OnMouseDown", function(_, button)
         if button == "LeftButton" and ns.Platform and ns.Platform.UI then
@@ -467,7 +476,7 @@ function Kit:CreateResizeGrip(frame, corner, onStop)
         pt = newCorner or "BOTTOMRIGHT"
         self:ClearAllPoints()
         self:SetPoint(pt, frame, pt, 0, 0)
-        self.glyph:SetText(pt == "BOTTOMLEFT" and "◣" or "◢")
+        ApplyCornerTexCoord(self, pt)
     end
 
     return grip

@@ -21,7 +21,7 @@ local function ShowPortraitTooltip(owner, member)
     local mr, mg, mb = T:RGB("muted")
     local ir, ig, ib = T:RGB("ivory")
     local gr, gg, gb = T:RGB("gold")
-    GameTooltip:AddLine(member.name .. (member.isLeader and " ★" or ""), r, g, b)
+    GameTooltip:AddLine(member.name .. (member.isTempLeader and " (Temp Lead)" or (member.isLeader and " (Lead)" or "")), r, g, b)
     GameTooltip:AddDoubleLine(L.TIP_PROVIDER, tostring(member.providerName or "Native"), mr, mg, mb, ir, ig, ib)
     local planTxt = (member.plan and member.plan.title) or L.TIP_NO_PLAN
     if member.plan and member.plan.stop and member.plan.stop ~= "" then
@@ -339,9 +339,9 @@ function HubView:EnsureFrame()
     T:Text(chSub, "muted")
     f.chSub = chSub
 
-    local tlRight = K:CreateButton(rightCanvas, { text = "›", width = 22, height = 20 })
+    local tlRight = K:CreateButton(rightCanvas, { text = ">", width = 22, height = 20 })
     tlRight:SetPoint("TOPRIGHT", rightCanvas, "TOPRIGHT", 0, -2)
-    local tlLeft = K:CreateButton(rightCanvas, { text = "‹", width = 22, height = 20 })
+    local tlLeft = K:CreateButton(rightCanvas, { text = "<", width = 22, height = 20 })
     tlLeft:SetPoint("RIGHT", tlRight, "LEFT", -3, 0)
 
     local tlBox = CreateFrame("Frame", nil, rightCanvas, BackdropTemplateMixin and "BackdropTemplate" or nil)

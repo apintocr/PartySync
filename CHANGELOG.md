@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.7 (2026-12-27)
+- **Fixed missing font glyph squares (`□`) in UI:**
+  - Replaced unsupported Unicode glyphs in `Locales/enUS.lua` (`Inspector v` / `Inspector >` / `X` / `Open Chain Board >`) and `UI/HubView.lua` (`<` / `>` timeline buttons, `(Lead)` / `(Temp Lead)` labels) and `UI/InspectorDrawer.lua`.
+  - Replaced the portrait leader star glyph (`★`) in `UI/Kit.lua` with Blizzard's native `Interface\GroupFrame\UI-Group-LeaderIcon` crown texture (shown for both WoW party leader and Temporary Sync Leader).
+  - Replaced the resize grip glyphs (`◢` / `◣`) in `UI/Kit.lua` with Blizzard's native `UI-ChatIM-SizeGrabber` textures (flipped horizontally for `BOTTOMLEFT`).
+
 ## v1.0.6 (2026-12-27)
 - **Added opt-in Temporary Sync Leader (delegated sync authority):**
   - When the WoW party leader has no compatible addon (or whenever any PartySync teammate offers to lead), a PartySync user can send a `LEAD_OFFER` request (**Lead Sync** button / `/ps lead` / minimap menu).

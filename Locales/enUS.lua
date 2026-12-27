@@ -19,9 +19,9 @@ local L = {
     -- Header & Modes
     MODE_GUIDED = "Guided",
     MODE_TACTICAL = "Tactical",
-    BTN_INSPECTOR_OPEN = "Inspector ▾",
-    BTN_INSPECTOR_CLOSED = "Inspector ▸",
-    BTN_CLOSE = "✕",
+    BTN_INSPECTOR_OPEN = "Inspector v",
+    BTN_INSPECTOR_CLOSED = "Inspector >",
+    BTN_CLOSE = "X",
     BTN_HIDE = "Hide",
     CAP_BADGE_FMT = "%s · %d/%d caps",
 
@@ -64,7 +64,7 @@ local L = {
     GUIDED_CTA_MEMBER = "Request Sync from Leader",
     GUIDED_CTA_END_CATCHUP = "End Catch-Up & Sync Main Plan",
     GUIDED_CTA_SOLO = "Test Loopback Sync (Solo)",
-    GUIDED_OPEN_TACTICAL = "Open Chain Board →",
+    GUIDED_OPEN_TACTICAL = "Open Chain Board >",
     GUIDED_STEP_SHARE = "Share %d pushable quest(s) with missing teammates",
     GUIDED_STEP_PLAN = "Push active plan (%s) and force planner follow",
     GUIDED_STEP_CATCHUP = "Layer Catch-Up Focus for %d chain(s) (%d missing pre-quest step(s))",
