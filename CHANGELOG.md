@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.10 (2026-12-27)
+- **Added "Active Plan Quests Only" scope (`scopeToActivePlan`) across all teammate types (Queston+PartySync, Queston-only, Questie-only, and No-Addon):**
+  - Enriched `Queston/PlanDriver:GetTargetQuestIDs()` to extract quests from `step.pickups`, `step.questIDs`, `step.handins`, `step.nodes`, active `PlanShelf` focus keys, and `planner:PartQuests(key)` (cap raised to 120).
+  - Added `QuestDiffService:GetPlanScopeSet()` and `IsQuestInPlanScope()` (automatically expands plan quest IDs to include their chain prerequisites so earlier chain steps remain visible). Gracefully falls back to checking all quests when no active plan exists.
+  - Applied plan scoping across `QuestDiffService` (`ComputeDiff`, `GetMemberQuests`), `ChainService` (`GatherCandidates`, `Analyze`, `GetGuidedSummary`), `TrackerBadgesPlugin`, and `HoldUpPlugin`.
+  - Added `PartyChatAssistService:SharePlanCheckToChat()` (**Post Current Plan Check + Pin** / `/ps plancheck`) to drop a native map pin at the first missing pre-quest starter and post ONE clickable-link line for missing plan quests/pre-quests (stays silent when aligned).
+  - Added toggle controls in Blizzard Settings, the Minimap right-click menu, Tactical Mode's right header inside the Hub (`Plan Only` / `All Quests`), and `/ps planonly` (plus `PlanScope` in `/ps diag`).
+- Added Suite 14 unit tests covering enriched plan quest extraction, 4-mode scoped diff/chain filtering, empty-plan fallback, and `SharePlanCheckToChat()`.
+
 ## v1.0.9 (2026-12-27)
 - **Added Questie compatibility (both for Questie-only teammates without PartySync and local Questie users):**
   - New `Providers/Questie/QuestieProvider.lua` (priority `60`, below QuestonForever `100` and above NativeFallback `10`) implementing `partyProgress` (reads `QuestieComms.remoteQuestLogs`), `chains` (`QuestieDB` prereqs + starter NPC/Object coordinates converted from 0–100 to 0–1), and `waypoint` (`Questie.API.SetFocusQuest` + native map pins).

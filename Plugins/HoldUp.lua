@@ -22,7 +22,9 @@ function HoldUpPlugin:Check()
     local myList = ns.QuestDiffService:GetMyQuests()
     for i = 1, #myList do
         local q = myList[i]
-        if q.complete and not self.announced[q.questID] then
+        local inScope = (not ns.QuestDiffService or type(ns.QuestDiffService.IsQuestInPlanScope) ~= "function")
+            or ns.QuestDiffService:IsQuestInPlanScope(q.questID)
+        if inScope and q.complete and not self.announced[q.questID] then
             local group = ppCap:GetQuestGroup(q.questID)
             if group and type(group.members) == "table" then
                 local waiting = {}

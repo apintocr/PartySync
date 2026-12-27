@@ -329,7 +329,7 @@ function HubView:EnsureFrame()
 
     local chHeader = rightCanvas:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     chHeader:SetPoint("TOPLEFT", rightCanvas, "TOPLEFT", 0, -2)
-    chHeader:SetPoint("RIGHT", rightCanvas, "RIGHT", -60, 0)
+    chHeader:SetPoint("RIGHT", rightCanvas, "RIGHT", -136, 0)
     chHeader:SetJustifyH("LEFT")
     T:Text(chHeader, "gold")
     f.chHeader = chHeader
@@ -343,6 +343,17 @@ function HubView:EnsureFrame()
     tlRight:SetPoint("TOPRIGHT", rightCanvas, "TOPRIGHT", 0, -2)
     local tlLeft = K:CreateButton(rightCanvas, { text = "<", width = 22, height = 20 })
     tlLeft:SetPoint("RIGHT", tlRight, "LEFT", -3, 0)
+
+    local scopeBtn = K:CreateButton(rightCanvas, { variant = "pill", text = L.BTN_PLAN_SCOPE_OFF, width = 76, height = 20 })
+    scopeBtn:SetPoint("RIGHT", tlLeft, "LEFT", -6, 0)
+    scopeBtn:SetScript("OnClick", function()
+        local cur = (ns.Store:Get("prefs") or {}).scopeToActivePlan == true
+        local nextVal = not cur
+        if ns.db then ns.db.scopeToActivePlan = nextVal end
+        ns.Store:Patch("prefs", { scopeToActivePlan = nextVal }, false, true)
+        ns.Logger:Info(nextVal and L.CHAT_SCOPE_PLAN_ON or L.CHAT_SCOPE_PLAN_OFF, false)
+    end)
+    f.scopeBtn = scopeBtn
 
     local tlBox = CreateFrame("Frame", nil, rightCanvas, BackdropTemplateMixin and "BackdropTemplate" or nil)
     tlBox:SetPoint("TOPLEFT", rightCanvas, "TOPLEFT", 0, -38)
@@ -652,6 +663,11 @@ function HubView:RenderTactical(f, analysis, ui)
     local L = ns.L
     local allChains = analysis.allChains or {}
     local curFilter = ui.chainFilter or "all"
+    if f.scopeBtn then
+        local scoped = (ns.Store:Get("prefs") or {}).scopeToActivePlan == true
+        f.scopeBtn:SetLabelText(scoped and L.BTN_PLAN_SCOPE_ON or L.BTN_PLAN_SCOPE_OFF)
+        f.scopeBtn:SetActiveState(scoped)
+    end
 
     local filters = {
         { k = "all", lbl = L.FILTER_ALL, w = 32 },
@@ -1112,6 +1128,7 @@ function HubView:OnInit()
     ns.Store:Subscribe("analysis", self, function() HubView:Render() end)
     ns.Store:Subscribe("ui", self, function() HubView:Render() end)
     ns.Store:Subscribe("combat", self, function() HubView:Render() end)
+    ns.Store:Subscribe("prefs", self, function() HubView:Render() end)
 end
 
 ns.Kernel:Register("HubView", HubView)

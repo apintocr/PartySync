@@ -1124,6 +1124,195 @@ do
     rawset(_G, "QuestieLoader", prevQuestieLoader)
 end
 
+-- Suite 14: Active Plan Quests Only scoping across all 4 teammate modes (v1.0.10)
+do
+    local prevQF = rawget(_G, "QuestonForever")
+    local prevCChatInfo = rawget(_G, "C_ChatInfo")
+    local prevCMap = rawget(_G, "C_Map")
+    local prevCSuperTrack = rawget(_G, "C_SuperTrack")
+    local prevUiMapPoint = rawget(_G, "UiMapPoint")
+    local prevGetQuestLink = rawget(_G, "GetQuestLink")
+    local prevIsInGroup = rawget(_G, "IsInGroup")
+    local prevIsInRaid = rawget(_G, "IsInRaid")
+
+    local chatSent = {}
+    local pinsSet = {}
+    rawset(_G, "IsInGroup", function() return true end)
+    rawset(_G, "IsInRaid", function() return false end)
+    rawset(_G, "GetQuestLink", function() return nil end)
+    rawset(_G, "C_ChatInfo", {
+        SendChatMessage = function(msg, chan)
+            chatSent[#chatSent + 1] = { msg = msg, chan = chan }
+        end,
+    })
+    rawset(_G, "UiMapPoint", {
+        CreateFromCoordinates = function(m, x, y) return { uiMapID = m, x = x, y = y } end,
+    })
+    rawset(_G, "C_SuperTrack", { SetSuperTrackedUserWaypoint = function() end })
+    rawset(_G, "C_Map", {
+        CanSetUserWaypointOnMap = function() return true end,
+        SetUserWaypoint = function(pt) pinsSet[#pinsSet + 1] = pt; return true end,
+        GetUserWaypointHyperlink = function() return "|cffffff00|Hworldmap:1431:7300:4600|h[Map Pin]|h|r" end,
+        GetMapInfo = function() return { name = "Duskwood" } end,
+    })
+
+    -- 1. PlanDriver:GetTargetQuestIDs pulls pickups, questIDs, handins, nodes, AND PartQuests
+    rawset(_G, "QuestonForever", {
+        Planner = {
+            Shown = function()
+                return {
+                    steps = {
+                        {
+                            pickups = { 64 },
+                            questIDs = { 66 },
+                            handins = { 65 },
+                            nodes = { { questID = 67 } },
+                        },
+                    },
+                }
+            end,
+            PlanParts = function() return { "zone:1431" } end,
+            PartQuests = function(_, key)
+                if key == "zone:1431" then return "Duskwood", { 66, 68 } end
+                return nil
+            end,
+        },
+    })
+    LoadModule("Platform/Forever16001.lua")
+    LoadModule("Providers/Queston/Bridge.lua")
+    LoadModule("Providers/Queston/PlanDriver.lua")
+    local extracted = ns.QuestonPlanDriver:GetTargetQuestIDs()
+    local extSet = {}
+    for _, id in ipairs(extracted) do extSet[id] = true end
+    Assert(extSet[64] and extSet[65] and extSet[66] and extSet[67] and extSet[68],
+        "GetTargetQuestIDs extracts pickups, handins, questIDs, nodes, and PartQuests")
+
+    -- 2. Scoped diff & chain check with ALL 4 teammate types
+    local planIDsNow = { 66 } -- ONLY Stalvan Pt 3 (prereqs 64, 65) — unrelated Embalmer 200 excluded!
+    ns.Platform.Group = {
+        IsInParty = function() return true end,
+        IsLeader = function() return true end,
+        GetChannel = function() return "PARTY" end,
+        PlayerName = function() return "Anteryus" end,
+        ShortName = function(_, s) return s end,
+        GetUnitClass = function() return "PALADIN" end,
+        GetClassRGB = function() return 1, 0.5, 0.7 end,
+        GetPartyUnits = function()
+            return {
+                { unit = "party1", name = "PSBuddy", classToken = "MAGE", isLeader = false },
+                { unit = "party2", name = "QonBuddy", classToken = "PRIEST", isLeader = false },
+                { unit = "party3", name = "QieBuddy", classToken = "ROGUE", isLeader = false },
+                { unit = "party4", name = "NoAddon", classToken = "WARRIOR", isLeader = false },
+            }
+        end,
+    }
+    ns.Platform.QuestLog.GetMyQuests = function()
+        local list = {
+            { questID = 66, title = "Stalvan Pt 3", complete = false, pushable = true },
+            { questID = 200, title = "Embalmer Pt 2", complete = false, pushable = true },
+        }
+        return list, { [66] = list[1], [200] = list[2] }
+    end
+    ns.Platform.QuestLog.GetTitle = function(_, qid)
+        local names = { [64] = "Stalvan Pt 1", [65] = "Stalvan Pt 2", [66] = "Stalvan Pt 3", [199] = "Embalmer Pt 1", [200] = "Embalmer Pt 2" }
+        return names[qid] or ("Quest " .. tostring(qid))
+    end
+    ns.Platform.QuestLog.IsCompleted = function(_, qid) return qid == 64 or qid == 65 end
+    ns.Platform.QuestLog.IsUnitOnQuest = function(_, unit, qid)
+        -- NoAddon peer holds Stalvan Pt 3 natively
+        return unit == "party4" and qid == 66
+    end
+
+    ns.ProviderRegistry:Reset()
+    ns.ProviderRegistry:Register({
+        id = "mock_scope",
+        displayName = "Mock Queston",
+        priority = 100,
+        IsAvailable = function() return true end,
+        capabilities = {
+            plan = {
+                GetTargetQuestIDs = function() return planIDsNow end,
+                GetSummary = function() return { title = "Duskwood Plan", sig = "zone:1431" } end,
+            },
+            chains = {
+                GetOrderedPrerequisites = function(_, qid)
+                    if qid == 66 then return { chainTitle = "Legend of Stalvan", steps = { 64, 65 } } end
+                    if qid == 200 then return { chainTitle = "Embalmer", steps = { 199 } } end
+                    return nil
+                end,
+                GetStarterPoint = function(_, qid)
+                    return { questID = qid, mapID = 1431, x = 0.73, y = 0.46, giver = "Clerk", zone = "Duskwood", title = "Q" .. qid }
+                end,
+                IsQuestCompleted = function(_, qid) return qid == 64 or qid == 65 end,
+            },
+            partyProgress = {
+                GetKnownRemoteQuests = function()
+                    return { QonBuddy = { [64] = true } }
+                end,
+            },
+        },
+    })
+    ns.ProviderRegistry:Register({
+        id = "mock_questie_pp",
+        displayName = "Mock Questie",
+        priority = 60,
+        IsAvailable = function() return true end,
+        capabilities = {
+            partyProgress = {
+                GetKnownRemoteQuests = function()
+                    return { QieBuddy = { [65] = true } }
+                end,
+            },
+        },
+    })
+
+    LoadModule("Services/QuestDiffService.lua")
+    LoadModule("Services/ChainService.lua")
+    LoadModule("Services/PartyChatAssistService.lua")
+
+    ns.QuestDiffService.remoteLogs = { PSBuddy = { [66] = true, [200] = true } }
+    ns.Store:Patch("prefs", { scopeToActivePlan = true }, true)
+
+    local scopedDiff = ns.QuestDiffService:ComputeDiff()
+    AssertEq(scopedDiff.planScopeActive, true, "Plan scope active when preference ON and plan has quests")
+    AssertEq(#scopedDiff.missingFromParty, 1, "Scoped diff excludes unrelated quest 200")
+    AssertEq(scopedDiff.missingFromParty[1].questID, 66, "Scoped diff keeps active plan quest 66")
+    -- PSBuddy (66) and NoAddon (66 via IsUnitOnQuest) have it; QonBuddy & QieBuddy lack 66
+    AssertEq(#scopedDiff.missingFromParty[1].missingBy, 2, "Diff tracks all 4 teammate modes accurately")
+
+    local scopedChains = ns.ChainService:Analyze(true)
+    AssertEq(#scopedChains, 1, "Scoped ChainService includes only active plan chain")
+    AssertEq(scopedChains[1].chainTitle, "Legend of Stalvan", "Only Stalvan chain analyzed")
+
+    -- 3. SharePlanCheckToChat drops starter pin and posts clickable links
+    chatSent, pinsSet = {}, {}
+    local okPC = ns.PartyChatAssistService:SharePlanCheckToChat()
+    AssertEq(okPC, true, "SharePlanCheckToChat posts when plan has gaps")
+    AssertEq(#pinsSet, 1, "SharePlanCheckToChat drops native starter pin")
+    Assert(chatSent[1].msg:find("Plan check (Duskwood Plan):", 1, true) ~= nil, "Includes plan title header")
+    Assert(chatSent[1].msg:find("Hquest:65:0", 1, true) ~= nil, "Includes missing pre-quest link")
+    Assert(chatSent[1].msg:find("Hworldmap:1431", 1, true) ~= nil, "Includes clickable map pin link")
+
+    -- 4. Empty plan gracefully falls back to checking all quests
+    planIDsNow = {}
+    local fallbackDiff = ns.QuestDiffService:ComputeDiff()
+    AssertEq(fallbackDiff.planScopeActive, false, "Empty plan falls back to all quests")
+    AssertEq(#fallbackDiff.missingFromParty, 2, "Fallback diff checks both quests 66 and 200")
+    local okEmpty, errEmpty = ns.PartyChatAssistService:SharePlanCheckToChat()
+    AssertEq(okEmpty, false, "SharePlanCheckToChat returns false with no active plan")
+    AssertEq(errEmpty, "no_plan_quests", "SharePlanCheckToChat reports no_plan_quests")
+
+    ns.Store:Patch("prefs", { scopeToActivePlan = false }, true)
+    rawset(_G, "QuestonForever", prevQF)
+    rawset(_G, "C_ChatInfo", prevCChatInfo)
+    rawset(_G, "C_Map", prevCMap)
+    rawset(_G, "C_SuperTrack", prevCSuperTrack)
+    rawset(_G, "UiMapPoint", prevUiMapPoint)
+    rawset(_G, "GetQuestLink", prevGetQuestLink)
+    rawset(_G, "IsInGroup", prevIsInGroup)
+    rawset(_G, "IsInRaid", prevIsInRaid)
+end
+
 print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
 if failed > 0 then
     os.exit(1)

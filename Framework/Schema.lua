@@ -10,6 +10,7 @@ Schema.DEFAULTS = {
     guidedDefault = false,
     syncPlan = true,
     syncWaypoint = true,
+    scopeToActivePlan = false,
     showMinimapButton = true,
     hideUIWhenSolo = false,
     showChatMessages = true,

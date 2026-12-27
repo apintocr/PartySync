@@ -369,6 +369,95 @@ function PartyChatAssistService:ShareMissingQuestsToChat()
     return self:DeliverPartyChat(msg)
 end
 
+function PartyChatAssistService:SharePlanCheckToChat()
+    if not (ns.QuestDiffService and type(ns.QuestDiffService.GetPlanScopeSet) == "function") then
+        return false, "no_diff_service"
+    end
+    local _, hasPlan, planIDs = ns.QuestDiffService:GetPlanScopeSet(true)
+    if not hasPlan or #planIDs == 0 then
+        if ns.Logger then ns.Logger:Warn(ns.L.CHAT_ASSIST_NO_PLAN_QUESTS) end
+        return false, "no_plan_quests"
+    end
+
+    local diff = ns.QuestDiffService:ComputeDiff({ forcePlanOnly = true, dryRun = true })
+    local gaps = (ns.ChainService and type(ns.ChainService.Analyze) == "function")
+        and ns.ChainService:Analyze(false, { forcePlanOnly = true })
+        or {}
+
+    local items, seen = {}, {}
+    local function AddItem(qid, title)
+        local n = tonumber(qid)
+        if not n or n <= 0 then return end
+        n = math.floor(n)
+        if seen[n] then return end
+        seen[n] = true
+        local t = (type(title) == "string" and title ~= "") and title or ns.QuestDiffService:ResolveTitle(n)
+        local link = (ns.Platform and ns.Platform.QuestLog and type(ns.Platform.QuestLog.GetQuestLink) == "function")
+            and ns.Platform.QuestLog:GetQuestLink(n, t)
+            or nil
+        items[#items + 1] = link or ("[" .. TrimText(t, 44) .. "]")
+    end
+
+    local pinDest = nil
+    for _, ch in ipairs(gaps) do
+        for _, ms in ipairs(ch.missingSteps or {}) do
+            AddItem(ms.questID, ms.title)
+            if not pinDest and ms.starter and (tonumber(ms.starter.mapID) or 0) > 0 then
+                pinDest = {
+                    questID = ms.questID,
+                    mapID = math.floor(tonumber(ms.starter.mapID)),
+                    x = tonumber(ms.starter.x) or 0,
+                    y = tonumber(ms.starter.y) or 0,
+                    title = TrimText(ms.starter.giver ~= "" and ms.starter.giver or ms.title, 48),
+                    zoneName = TrimText(ms.starter.zone or "", 40),
+                }
+            end
+        end
+    end
+    for _, item in ipairs((diff and diff.missingFromParty) or {}) do
+        AddItem(item.questID, item.title)
+    end
+    for _, item in ipairs((diff and diff.missingFromMe) or {}) do
+        AddItem(item.questID, item.title)
+    end
+
+    if #items == 0 then
+        if ns.Logger then ns.Logger:Info(ns.L.CHAT_ASSIST_PLAN_ALL_GOOD, false) end
+        return false, "all_aligned"
+    end
+
+    if not pinDest then
+        pinDest = self:ResolveDestination(true)
+    end
+    local pinLink = self:DropPinAndGetLink(pinDest)
+
+    local planCap = ns.ProviderRegistry and ns.ProviderRegistry:GetCapability("plan") or nil
+    local sum = (planCap and type(planCap.GetSummary) == "function") and planCap:GetSummary() or nil
+    local planName = (sum and type(sum.title) == "string" and sum.title ~= "") and TrimText(sum.title, 32) or "Plan"
+    local prefix = "Plan check (" .. planName .. "): "
+    local tail = pinLink and (" " .. pinLink) or ""
+
+    local chosen = {}
+    local running = #prefix + #tail
+    for i = 1, #items do
+        local tok = items[i]
+        local sep = (#chosen > 0) and 2 or 0
+        if (running + sep + #tok) <= (MAX_CHAT_BYTES - 12) then
+            chosen[#chosen + 1] = tok
+            running = running + sep + #tok
+        else
+            break
+        end
+    end
+    local extra = #items - #chosen
+    local body = table.concat(chosen, ", ")
+    if extra > 0 then
+        body = body .. string.format(" (+%d more)", extra)
+    end
+    local msg = AssembleSafeChatLine(prefix, { body }, pinLink and { pinLink } or nil)
+    return self:DeliverPartyChat(msg)
+end
+
 function PartyChatAssistService:SharePushableQuestsNative()
     if not (ns.QuestDiffService and type(ns.QuestDiffService.ShareAllPushable) == "function") then
         return 0

@@ -82,7 +82,18 @@ function MinimapButton:OpenMenu(owner)
             shareMenu:CreateButton(L.MENU_CHAT_MISSING_QUESTS, function()
                 if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareMissingQuestsToChat() end
             end)
+            shareMenu:CreateButton(L.MENU_CHAT_PLAN_CHECK, function()
+                if ns.PartyChatAssistService then ns.PartyChatAssistService:SharePlanCheckToChat() end
+            end)
         end
+        local prefs = ns.Store:Get("prefs") or {}
+        local scoped = prefs.scopeToActivePlan == true
+        root:CreateButton(scoped and L.MENU_SCOPE_PLAN_ON or L.MENU_SCOPE_PLAN_OFF, function()
+            local nextVal = not scoped
+            if ns.db then ns.db.scopeToActivePlan = nextVal end
+            ns.Store:Patch("prefs", { scopeToActivePlan = nextVal }, false, true)
+            ns.Logger:Info(nextVal and L.CHAT_SCOPE_PLAN_ON or L.CHAT_SCOPE_PLAN_OFF, false)
+        end)
         root:CreateButton(L.MENU_TEST, function()
             if ns.SyncService then ns.SyncService:RunLoopbackTest() end
         end)

@@ -62,6 +62,11 @@ function SettingsPanel:OnInit()
     end)
     AddBool(cat, "syncPlan", L.OPT_SYNC_PLAN, L.OPT_SYNC_PLAN_TIP)
     AddBool(cat, "syncWaypoint", L.OPT_SYNC_WP, L.OPT_SYNC_WP_TIP)
+    AddBool(cat, "scopeToActivePlan", L.OPT_SCOPE_PLAN, L.OPT_SCOPE_PLAN_TIP, function()
+        if ns.QuestDiffService then ns.QuestDiffService:ComputeDiff() end
+        if ns.ChainService then ns.ChainService:RefreshAnalysis() end
+        if ns.TrackerBadgesPlugin then ns.TrackerBadgesPlugin:Refresh() end
+    end)
     AddBool(cat, "showMinimapButton", L.OPT_MINIMAP, L.OPT_MINIMAP_TIP)
     AddBool(cat, "hideUIWhenSolo", L.OPT_HIDE_SOLO, L.OPT_HIDE_SOLO_TIP)
     AddBool(cat, "showChatMessages", L.OPT_CHAT, L.OPT_CHAT_TIP)

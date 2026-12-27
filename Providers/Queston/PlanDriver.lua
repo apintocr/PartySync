@@ -484,7 +484,7 @@ function PlanDriver:GetTargetQuestIDs()
     local out, seen = {}, {}
     local function Add(id)
         local n = tonumber(id)
-        if n and n > 0 and #out < 80 then
+        if n and n > 0 and #out < 120 then
             n = math.floor(n)
             if not seen[n] and Eligible(n) then
                 seen[n] = true
@@ -499,29 +499,51 @@ function PlanDriver:GetTargetQuestIDs()
             for _, step in ipairs(shown.steps) do
                 for _, qid in ipairs(step.pickups or {}) do Add(qid) end
                 for _, qid in ipairs(step.questIDs or {}) do Add(qid) end
+                for _, qid in ipairs(step.handins or {}) do Add(qid) end
+                for _, node in ipairs(step.nodes or {}) do
+                    if type(node) == "table" then
+                        Add(node.questID)
+                    end
+                end
             end
+        end
+    end
+
+    local function AddPartKey(key)
+        local k = tostring(key)
+        local qid = k:match("^quest:(%d+)$")
+        if qid then
+            Add(tonumber(qid))
+        elseif k:match("^chain:") and Q.Chains and type(Q.Chains.Get) == "function" then
+            local cid = k:match("^chain:(.+)$")
+            local okC, ch = pcall(Q.Chains.Get, Q.Chains, cid)
+            if (not okC or not ch) and tonumber(cid) then
+                okC, ch = pcall(Q.Chains.Get, Q.Chains, tonumber(cid))
+            end
+            if okC and type(ch) == "table" then
+                for _, cq in ipairs(ch.quests or {}) do Add(cq) end
+            end
+        end
+        if type(planner.PartQuests) == "function" then
+            local okPQ, _, pqList = pcall(planner.PartQuests, planner, key)
+            if okPQ and type(pqList) == "table" then
+                for _, pq in ipairs(pqList) do Add(pq) end
+            end
+        end
+    end
+
+    local shelf = Q.PlanShelf
+    if shelf and type(shelf.Focused) == "function" then
+        local okF, focus = pcall(shelf.Focused, shelf)
+        if okF and type(focus) == "table" and type(focus.keys) == "table" then
+            for _, key in ipairs(focus.keys) do AddPartKey(key) end
         end
     end
 
     if type(planner.PlanParts) == "function" then
         local okP, parts = pcall(planner.PlanParts, planner)
         if okP and type(parts) == "table" then
-            for _, key in ipairs(parts) do
-                local k = tostring(key)
-                local qid = k:match("^quest:(%d+)$")
-                if qid then
-                    Add(tonumber(qid))
-                elseif k:match("^chain:") and Q.Chains and type(Q.Chains.Get) == "function" then
-                    local cid = k:match("^chain:(.+)$")
-                    local okC, ch = pcall(Q.Chains.Get, Q.Chains, cid)
-                    if (not okC or not ch) and tonumber(cid) then
-                        okC, ch = pcall(Q.Chains.Get, Q.Chains, tonumber(cid))
-                    end
-                    if okC and type(ch) == "table" then
-                        for _, cq in ipairs(ch.quests or {}) do Add(cq) end
-                    end
-                end
-            end
+            for _, key in ipairs(parts) do AddPartKey(key) end
         end
     end
 

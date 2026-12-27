@@ -38,20 +38,11 @@ function ChainService:GetActors()
     return actors
 end
 
-function ChainService:GatherCandidates()
-    local chainCap = ns.ProviderRegistry:GetCapability("chains")
-    if not chainCap or type(chainCap.GetOrderedPrerequisites) ~= "function" then
-        return {}
-    end
-    local out, seen = {}, {}
-    local function Add(id)
-        local n = tonumber(id)
-        if n and n > 0 and #out < 60 then
-            n = math.floor(n)
-            if not seen[n] then
-                seen[n] = true
-                out[#out + 1] = n
-            end
+local function GetSeedQuestIDs(forcePlanOnly)
+    if ns.QuestDiffService and type(ns.QuestDiffService.GetPlanScopeSet) == "function" then
+        local _, scoped, planIDs = ns.QuestDiffService:GetPlanScopeSet(forcePlanOnly)
+        if scoped and type(planIDs) == "table" and #planIDs > 0 then
+            return planIDs, true
         end
     end
 
@@ -77,7 +68,27 @@ function ChainService:GatherCandidates()
     if planCap and type(planCap.GetTargetQuestIDs) == "function" then
         for _, qid in ipairs(planCap:GetTargetQuestIDs() or {}) do AddSeed(qid) end
     end
+    return seeds, false
+end
 
+function ChainService:GatherCandidates()
+    local chainCap = ns.ProviderRegistry:GetCapability("chains")
+    if not chainCap or type(chainCap.GetOrderedPrerequisites) ~= "function" then
+        return {}
+    end
+    local out, seen = {}, {}
+    local function Add(id)
+        local n = tonumber(id)
+        if n and n > 0 and #out < 60 then
+            n = math.floor(n)
+            if not seen[n] then
+                seen[n] = true
+                out[#out + 1] = n
+            end
+        end
+    end
+
+    local seeds = GetSeedQuestIDs(false)
     for _, seedID in ipairs(seeds) do
         local info = chainCap:GetOrderedPrerequisites(seedID)
         if info and info.steps and #info.steps > 0 then
@@ -141,33 +152,17 @@ function ChainService:MemberHasOrDone(actor, questID, ordered, stepPos, mySet, r
     return inLog == true, done == true
 end
 
-function ChainService:Analyze(includeAligned)
+function ChainService:Analyze(includeAligned, opts)
     local chainCap = ns.ProviderRegistry and ns.ProviderRegistry:GetCapability("chains") or nil
     if not chainCap or type(chainCap.GetOrderedPrerequisites) ~= "function" then
         return {}
     end
 
-    local myList, mySet = ns.QuestDiffService:GetMyQuests()
+    local _, mySet = ns.QuestDiffService:GetMyQuests()
     local remoteLogs = ns.QuestDiffService:GetKnownRemoteLogs()
     local actors = self:GetActors()
 
-    local targets, seenTarget = {}, {}
-    local function AddTarget(id)
-        local n = tonumber(id)
-        if n and n > 0 and not seenTarget[n] then
-            n = math.floor(n)
-            seenTarget[n] = true
-            targets[#targets + 1] = n
-        end
-    end
-    for _, q in ipairs(myList) do AddTarget(q.questID) end
-    for _, rSet in pairs(remoteLogs) do
-        for qid in pairs(rSet) do AddTarget(qid) end
-    end
-    local planCap = ns.ProviderRegistry:GetCapability("plan")
-    if planCap and type(planCap.GetTargetQuestIDs) == "function" then
-        for _, qid in ipairs(planCap:GetTargetQuestIDs() or {}) do AddTarget(qid) end
-    end
+    local targets = GetSeedQuestIDs(opts and opts.forcePlanOnly == true)
 
     local byChain = {}
     for _, targetQ in ipairs(targets) do
@@ -396,6 +391,7 @@ function ChainService:GetGuidedSummary()
         shareableCount = shareableCount,
         divergedCount = divergedCount,
         hasCatchUp = hasCatchUp,
+        planScopeActive = diff and diff.planScopeActive == true or false,
         ctaLabel = ctaLabel,
         lines = lines,
         gapChains = gapChains,
@@ -610,6 +606,12 @@ function ChainService:OnWake()
 
     ns.EventBus:Subscribe("STORE:session", self, function()
         ns.Scheduler:Debounce("chain_guided", 0.3, function()
+            ChainService:RefreshAnalysis()
+        end)
+    end)
+
+    ns.EventBus:Subscribe("STORE:prefs", self, function()
+        ns.Scheduler:Debounce("chain_scope", 0.2, function()
             ChainService:RefreshAnalysis()
         end)
     end)

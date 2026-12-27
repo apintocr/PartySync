@@ -2,7 +2,7 @@
 ## Title: PartySync for Queston
 ## Notes: Modular, provider-agnostic co-op party quest, chain, plan, and waypoint sync companion for WoW: Forever (Queston Forever SDK + Native Fallback).
 ## Author: apintocr
-## Version: 1.0.9
+## Version: 1.0.10
 ## Category: Quests & Leveling
 ## OptionalDeps: QuestonForever, Questie
 ## SavedVariables: PartySyncDB

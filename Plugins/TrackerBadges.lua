@@ -21,6 +21,10 @@ local function EvaluateQuest(questID)
     if not IsEnabled() or type(questID) ~= "number" or questID <= 0 then
         return nil
     end
+    if ns.QuestDiffService and type(ns.QuestDiffService.IsQuestInPlanScope) == "function"
+        and not ns.QuestDiffService:IsQuestInPlanScope(questID) then
+        return nil
+    end
     local ppCap = ns.ProviderRegistry:GetCapability("partyProgress")
     local group = (ppCap and type(ppCap.GetQuestGroup) == "function") and ppCap:GetQuestGroup(questID) or nil
     if not group or type(group.members) ~= "table" then

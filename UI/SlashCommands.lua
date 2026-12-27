@@ -43,6 +43,14 @@ function SlashCommands:Handle(raw)
         if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareNextDestination() end
     elseif cmd == "way" then
         if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareQuestieWay() end
+    elseif cmd == "plancheck" then
+        if ns.PartyChatAssistService then ns.PartyChatAssistService:SharePlanCheckToChat() end
+    elseif cmd == "planonly" then
+        local cur = (ns.Store:Get("prefs") or {}).scopeToActivePlan == true
+        local nextVal = not cur
+        if ns.db then ns.db.scopeToActivePlan = nextVal end
+        ns.Store:Patch("prefs", { scopeToActivePlan = nextVal }, false, true)
+        ns.Logger:Info(nextVal and ns.L.CHAT_SCOPE_PLAN_ON or ns.L.CHAT_SCOPE_PLAN_OFF, false)
     elseif cmd == "sharepos" then
         if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareMyLocation() end
     elseif cmd == "map" then
@@ -103,11 +111,13 @@ function SlashCommands:Handle(raw)
             tostring(rStats.lastRxRawSender or "-")
         ))
         local sess = ns.Store:Get("session") or {}
-        ns.Platform.Chat:Print(string.format("Members: %d | Leader: %s | TempSyncLead: %s | AcceptedTemp: %s | Channel: %s",
+        local scoped = (ns.Store:Get("prefs") or {}).scopeToActivePlan == true
+        ns.Platform.Chat:Print(string.format("Members: %d | Leader: %s | TempSyncLead: %s | AcceptedTemp: %s | PlanScope: %s | Channel: %s",
             #(sess.memberOrder or {}),
             tostring(sess.leaderKey or "?"),
             tostring(sess.tempSyncLeader or "none"),
             tostring(sess.acceptedTempLeader or "none"),
+            scoped and "ON" or "OFF",
             tostring(sess.channel or "none")))
         for _, key in ipairs(sess.memberOrder or {}) do
             local m = sess.members and sess.members[key]
