@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.0.8 (2026-12-27)
+- **Added manual no-addon Party Chat Assist (Minimap right-click submenu + slash commands, zero new UI frames, zero automatic chat spam):**
+  - New `Services/PartyChatAssistService.lua` supporting:
+    - **Next Quest & Destination + Pin** (`/ps chat`)
+    - **Next Quest (Link) + Pin** (`/ps sharequest`)
+    - **Next Destination + Pin** (`/ps sharedest`)
+    - **My Current Location + Pin** (`/ps sharepos`)
+    - **Share Missing Quests (Native)** (`QuestLogPushQuest` via Blizzard's built-in quest share prompt)
+    - **Post Missing Quests to Chat** (uses native `C_QuestLog.IsUnitOnQuest` checks, stays silent when everyone has them)
+  - Always drops a native Blizzard user waypoint map pin (`C_Map.SetUserWaypoint`) when the map allows it (`C_Map.CanSetUserWaypointOnMap`) and attaches `C_Map.GetUserWaypointHyperlink()`.
+  - Hyperlink-safe message assembly (`<= 250` bytes, never slices inside `|H...|h|r` links) and solo preview when not in a party.
+  - Added `Platform.Chat:SendPartyChat`, `Platform.QuestLog:GetQuestLink`, `Platform.Map:CanSetUserWaypointOnMap`, and `Platform.Map:GetUserWaypointHyperlink` in `Platform/Forever16001.lua`.
+- Added Suite 12 unit tests covering pin dropping, quest/pin links, non-pinnable maps, missing quests, and solo preview.
+
 ## v1.0.7 (2026-12-27)
 - **Fixed missing font glyph squares (`□`) in UI:**
   - Replaced unsupported Unicode glyphs in `Locales/enUS.lua` (`Inspector v` / `Inspector >` / `X` / `Open Chain Board >`) and `UI/HubView.lua` (`<` / `>` timeline buttons, `(Lead)` / `(Temp Lead)` labels) and `UI/InspectorDrawer.lua`.

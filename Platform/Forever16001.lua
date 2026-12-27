@@ -141,6 +141,30 @@ function Platform.Chat:Print(text)
     end
 end
 
+function Platform.Chat:SendPartyChat(message, channelOverride)
+    if type(message) ~= "string" or message == "" then
+        return false, "empty_message"
+    end
+    local msg = message
+    if #msg > 255 then
+        msg = msg:sub(1, 255)
+    end
+    local channel = channelOverride or (Platform.Group and Platform.Group:GetChannel())
+    if not channel then
+        return false, "not_in_party"
+    end
+    local sendFn = (C_ChatInfo and type(C_ChatInfo.SendChatMessage) == "function" and C_ChatInfo.SendChatMessage)
+        or rawget(_G, "SendChatMessage")
+    if type(sendFn) ~= "function" then
+        return false, "no_send_chat_api"
+    end
+    local ok, err = pcall(sendFn, msg, channel)
+    if not ok then
+        return false, tostring(err)
+    end
+    return true, channel
+end
+
 ----------------------------------------------------------------------------
 -- Group & Units (safe multi-return handling for Lua 5.1)
 ----------------------------------------------------------------------------
@@ -380,6 +404,20 @@ function Platform.QuestLog:GetTitle(questID)
     return ""
 end
 
+function Platform.QuestLog:GetQuestLink(questID)
+    if type(questID) ~= "number" or questID <= 0 then
+        return nil
+    end
+    local fn = rawget(_G, "GetQuestLink")
+    if type(fn) == "function" then
+        local ok, link = pcall(fn, questID)
+        if ok and type(link) == "string" and link ~= "" then
+            return link
+        end
+    end
+    return nil
+end
+
 function Platform.QuestLog:IsOnQuest(questID)
     if type(questID) ~= "number" or questID <= 0 then
         return false
@@ -567,6 +605,29 @@ function Platform.Map:GetUserWaypoint()
     return nil
 end
 
+function Platform.Map:CanSetUserWaypointOnMap(mapID)
+    if type(mapID) ~= "number" or mapID <= 0 then
+        return false
+    end
+    if C_Map and type(C_Map.CanSetUserWaypointOnMap) == "function" then
+        local ok, can = pcall(C_Map.CanSetUserWaypointOnMap, math.floor(mapID))
+        if ok then
+            return can == true
+        end
+    end
+    return true
+end
+
+function Platform.Map:GetUserWaypointHyperlink()
+    if C_Map and type(C_Map.GetUserWaypointHyperlink) == "function" then
+        local ok, link = pcall(C_Map.GetUserWaypointHyperlink)
+        if ok and type(link) == "string" and link ~= "" then
+            return link
+        end
+    end
+    return nil
+end
+
 function Platform.Map:SetUserWaypoint(mapID, x, y)
     if not (C_Map and type(C_Map.SetUserWaypoint) == "function"
         and UiMapPoint and type(UiMapPoint.CreateFromCoordinates) == "function") then
@@ -578,7 +639,11 @@ function Platform.Map:SetUserWaypoint(mapID, x, y)
     if not m or m <= 0 or not px or not py or px < 0 or px > 1 or py < 0 or py > 1 then
         return false, "invalid_coords"
     end
-    local okPt, pt = pcall(UiMapPoint.CreateFromCoordinates, math.floor(m), px, py)
+    m = math.floor(m)
+    if not self:CanSetUserWaypointOnMap(m) then
+        return false, "map_not_pinnable"
+    end
+    local okPt, pt = pcall(UiMapPoint.CreateFromCoordinates, m, px, py)
     if not okPt or not pt then
         return false, "create_point_failed"
     end

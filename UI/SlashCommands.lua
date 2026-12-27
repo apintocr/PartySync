@@ -35,6 +35,14 @@ function SlashCommands:Handle(raw)
         if ns.SyncService then ns.SyncService:PushWaypoint(false, false, true) end
     elseif cmd == "here" or cmd == "ping" then
         if ns.SyncService then ns.SyncService:PingHere(false) end
+    elseif cmd == "chat" then
+        if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareNextQuestAndDestination() end
+    elseif cmd == "sharequest" then
+        if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareNextQuest() end
+    elseif cmd == "sharedest" then
+        if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareNextDestination() end
+    elseif cmd == "sharepos" then
+        if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareMyLocation() end
     elseif cmd == "map" then
         ns.Store:Patch("ui", { drawerOpen = true, drawerTab = "map" })
         if ns.HubView then ns.HubView:Show() end

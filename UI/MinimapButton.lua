@@ -56,6 +56,30 @@ function MinimapButton:OpenMenu(owner)
             ns.Store:Patch("ui", { mode = nextMode })
             if ns.HubView then ns.HubView:Show() end
         end)
+        local shareMenu = root:CreateButton(L.MENU_SHARE_CHAT)
+        if shareMenu and type(shareMenu.CreateButton) == "function" then
+            shareMenu:CreateButton(L.MENU_CHAT_NEXT_ALL, function()
+                if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareNextQuestAndDestination() end
+            end)
+            shareMenu:CreateButton(L.MENU_CHAT_NEXT_QUEST, function()
+                if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareNextQuest() end
+            end)
+            shareMenu:CreateButton(L.MENU_CHAT_NEXT_DEST, function()
+                if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareNextDestination() end
+            end)
+            shareMenu:CreateButton(L.MENU_CHAT_MY_POS, function()
+                if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareMyLocation() end
+            end)
+            if type(shareMenu.CreateDivider) == "function" then
+                shareMenu:CreateDivider()
+            end
+            shareMenu:CreateButton(L.MENU_CHAT_SHARE_PUSHABLE, function()
+                if ns.PartyChatAssistService then ns.PartyChatAssistService:SharePushableQuestsNative() end
+            end)
+            shareMenu:CreateButton(L.MENU_CHAT_MISSING_QUESTS, function()
+                if ns.PartyChatAssistService then ns.PartyChatAssistService:ShareMissingQuestsToChat() end
+            end)
+        end
         root:CreateButton(L.MENU_TEST, function()
             if ns.SyncService then ns.SyncService:RunLoopbackTest() end
         end)

@@ -826,6 +826,144 @@ do
     rawset(_G, "C_Timer", prevCTimer)
 end
 
+-- Suite 12: Manual no-addon PartyChatAssistService (v1.0.8)
+do
+    local prevCChatInfo = rawget(_G, "C_ChatInfo")
+    local prevCMap = rawget(_G, "C_Map")
+    local prevCSuperTrack = rawget(_G, "C_SuperTrack")
+    local prevUiMapPoint = rawget(_G, "UiMapPoint")
+    local prevGetQuestLink = rawget(_G, "GetQuestLink")
+    local prevIsInGroup = rawget(_G, "IsInGroup")
+    local prevIsInRaid = rawget(_G, "IsInRaid")
+    local prevQuestLog = ns.Platform.QuestLog
+
+    local chatSent = {}
+    local pinsSet = {}
+    local canPin = true
+    local inPartyNow = true
+    local questLinkReturn = "|cffffff00|Hquest:66:24|h[The Legend of Stalvan]|h|r"
+
+    rawset(_G, "IsInGroup", function() return inPartyNow end)
+    rawset(_G, "IsInRaid", function() return false end)
+    rawset(_G, "GetQuestLink", function(qid)
+        if qid == 66 then return questLinkReturn end
+        return nil
+    end)
+    rawset(_G, "C_ChatInfo", {
+        SendChatMessage = function(msg, chan)
+            chatSent[#chatSent + 1] = { msg = msg, chan = chan }
+        end,
+    })
+    rawset(_G, "UiMapPoint", {
+        CreateFromCoordinates = function(m, x, y) return { uiMapID = m, x = x, y = y } end,
+    })
+    rawset(_G, "C_SuperTrack", { SetSuperTrackedUserWaypoint = function() end })
+    rawset(_G, "C_Map", {
+        CanSetUserWaypointOnMap = function() return canPin end,
+        SetUserWaypoint = function(pt) pinsSet[#pinsSet + 1] = pt; return true end,
+        GetUserWaypointHyperlink = function() return "|cffffff00|Hworldmap:1431:7300:4600|h[Map Pin]|h|r" end,
+        GetMapInfo = function(m) return { name = (m == 1431) and "Duskwood" or ("Map " .. tostring(m)) } end,
+        GetBestMapForUnit = function() return 1431 end,
+        GetPlayerMapPosition = function() return { GetXY = function() return 0.50, 0.50 end } end,
+    })
+
+    LoadModule("Platform/Forever16001.lua")
+    ns.ProviderRegistry:Reset()
+    ns.ProviderRegistry:Register({
+        id = "mock_chat_assist",
+        displayName = "Mock",
+        priority = 100,
+        IsAvailable = function() return true end,
+        capabilities = {
+            waypoint = {
+                Capture = function()
+                    return { questID = 66, mapID = 1431, x = 0.73, y = 0.46, title = "Clerk Daltry" }
+                end,
+            },
+            chains = {
+                GetStarterPoint = function(_, qid)
+                    return { questID = qid, mapID = 1431, x = 0.73, y = 0.46, giver = "Clerk", zone = "Duskwood", title = "Stalvan" }
+                end,
+            },
+        },
+    })
+
+    ns.QuestDiffService.ResolveTitle = function(_, qid)
+        return (qid == 66) and "The Legend of Stalvan" or ("Quest " .. tostring(qid))
+    end
+    local mockMissing = { { questID = 66, title = "The Legend of Stalvan", pushable = true } }
+    ns.QuestDiffService.ComputeDiff = function()
+        return { missingFromParty = mockMissing }
+    end
+
+    LoadModule("Services/PartyChatAssistService.lua")
+
+    -- 1. ShareNextQuestAndDestination drops pin & posts ONE line with quest + pin links
+    chatSent, pinsSet = {}, {}
+    local ok1, chan1 = ns.PartyChatAssistService:ShareNextQuestAndDestination()
+    AssertEq(ok1, true, "ShareNextQuestAndDestination sends successfully")
+    AssertEq(chan1, "PARTY", "ShareNextQuestAndDestination uses PARTY channel")
+    AssertEq(#pinsSet, 1, "Drops native user waypoint pin")
+    AssertEq(#chatSent, 1, "Posts exactly one chat message")
+    Assert(chatSent[1].msg:find("Hquest:66", 1, true) ~= nil, "Includes clickable quest link")
+    Assert(chatSent[1].msg:find("Hworldmap:1431", 1, true) ~= nil, "Includes clickable map pin link")
+    Assert(#chatSent[1].msg <= 255, "Chat message respects 255-byte limit")
+
+    -- 2. ShareNextQuest falls back to [Title] when GetQuestLink returns nil
+    chatSent, pinsSet = {}, {}
+    questLinkReturn = nil
+    local ok2 = ns.PartyChatAssistService:ShareNextQuest()
+    AssertEq(ok2, true, "ShareNextQuest succeeds without quest link")
+    Assert(chatSent[1].msg:find("[The Legend of Stalvan]", 1, true) ~= nil, "Falls back to [Title] safely")
+    AssertEq(#pinsSet, 1, "ShareNextQuest still drops map pin")
+
+    -- 3. ShareNextDestination drops pin and posts zone + coords
+    chatSent, pinsSet = {}, {}
+    local ok3 = ns.PartyChatAssistService:ShareNextDestination()
+    AssertEq(ok3, true, "ShareNextDestination succeeds")
+    Assert(chatSent[1].msg:find("Clerk Daltry", 1, true) ~= nil, "Includes destination title")
+    Assert(chatSent[1].msg:find("73.0, 46.0", 1, true) ~= nil, "Includes formatted coordinates")
+
+    -- 4. Non-pinnable dungeon map skips SetUserWaypoint cleanly
+    chatSent, pinsSet = {}, {}
+    canPin = false
+    local ok4 = ns.PartyChatAssistService:ShareNextDestination()
+    AssertEq(ok4, true, "Non-pinnable map still posts destination to chat")
+    AssertEq(#pinsSet, 0, "Skips SetUserWaypoint when map is not pinnable")
+    canPin = true
+
+    -- 5. ShareMissingQuestsToChat posts when missing, stays silent when none missing
+    chatSent = {}
+    questLinkReturn = "|cffffff00|Hquest:66:24|h[The Legend of Stalvan]|h|r"
+    local ok5 = ns.PartyChatAssistService:ShareMissingQuestsToChat()
+    AssertEq(ok5, true, "Posts missing quests when some are missing")
+    Assert(#chatSent == 1 and chatSent[1].msg:find("Missing quests:", 1, true) ~= nil, "Formats missing quests line")
+    mockMissing = {}
+    chatSent = {}
+    local ok5b, err5b = ns.PartyChatAssistService:ShareMissingQuestsToChat()
+    AssertEq(ok5b, false, "Does not post when nobody is missing quests")
+    AssertEq(err5b, "none_missing", "Returns none_missing cleanly")
+    AssertEq(#chatSent, 0, "Zero chat spam when everyone has quests")
+
+    -- 6. Solo preview drops local pin without calling SendChatMessage
+    inPartyNow = false
+    chatSent, pinsSet = {}, {}
+    local ok6, err6 = ns.PartyChatAssistService:ShareMyLocation()
+    AssertEq(ok6, false, "Solo mode does not send party chat")
+    AssertEq(err6, "not_in_party", "Solo mode returns not_in_party")
+    AssertEq(#chatSent, 0, "Zero SendChatMessage calls when solo")
+    AssertEq(#pinsSet, 1, "Still drops local map pin in solo preview")
+
+    rawset(_G, "C_ChatInfo", prevCChatInfo)
+    rawset(_G, "C_Map", prevCMap)
+    rawset(_G, "C_SuperTrack", prevCSuperTrack)
+    rawset(_G, "UiMapPoint", prevUiMapPoint)
+    rawset(_G, "GetQuestLink", prevGetQuestLink)
+    rawset(_G, "IsInGroup", prevIsInGroup)
+    rawset(_G, "IsInRaid", prevIsInRaid)
+    ns.Platform.QuestLog = prevQuestLog
+end
+
 print(string.format("PartySync tests: %d passed, %d failed.", passed, failed))
 if failed > 0 then
     os.exit(1)
