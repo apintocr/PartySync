@@ -126,6 +126,9 @@ function ShareBarPlugin:EnsureFrame()
     if self.frame then
         return self.frame
     end
+    if type(CreateFrame) ~= "function" then
+        return nil
+    end
     local L = ns.L
     local db = ns.db or ns.Schema.DEFAULTS
     local f = CreateFrame("Frame", "PartySyncShareBar", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
